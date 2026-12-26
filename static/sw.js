@@ -1,4 +1,4 @@
-const CACHE_NAME = "lexivault-shell-v3";
+const CACHE_NAME = "lexivault-shell-v4";
 const SHELL_ASSETS = [
   "./",
   "./index.html",
@@ -18,6 +18,9 @@ const SHELL_ASSETS = [
   "./js/stats.js",
   "./js/selftest.js",
   "./icon.svg",
+  "./icon-192.png",
+  "./icon-512.png",
+  "./favicon.ico",
   "./manifest.webmanifest",
 ];
 

@@ -1,0 +1,7 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 256 256" width="256" height="256" role="img" aria-labelledby="title">
+  <title id="title">LexiVault Brand Symbol</title>
+  <!-- Architectural L vault cradle (uniform 44u weight, crisp 12u corners) -->
+  <path fill="#123763" d="M 36 48 A 12 12 0 0 1 48 36 H 68 A 12 12 0 0 1 80 48 V 176 H 208 A 12 12 0 0 1 220 188 V 208 A 12 12 0 0 1 208 220 H 52 A 16 16 0 0 1 36 204 Z"/>
+  <!-- Symmetric 45° open-flashcard V mark optically centered inside cradle -->
+  <path fill="#F4A636" d="M 102 82 L 130 54 L 161 85 L 192 54 L 220 82 L 161 141 Z"/>
+</svg>

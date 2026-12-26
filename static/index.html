@@ -4,8 +4,10 @@
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
   <title>LexiVault — Học từ vựng Tiếng Anh chuẩn FSRS</title>
-  <meta name="theme-color" content="#1a5694" />
+  <meta name="theme-color" content="#123763" />
+  <link rel="icon" href="./favicon.ico" sizes="any" />
   <link rel="icon" type="image/svg+xml" href="./icon.svg" />
+  <link rel="apple-touch-icon" href="./apple-touch-icon.png" />
   <link rel="manifest" href="./manifest.webmanifest" />
   <link rel="preconnect" href="https://fonts.googleapis.com" />
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
@@ -16,7 +18,13 @@
 <body>
   <header class="app-header">
     <button type="button" class="brand" id="brandHomeBtn" aria-label="Về trang chủ LexiVault">
-      <span class="brand-mark">L</span>
+      <span class="brand-mark" aria-hidden="true">
+        <svg width="36" height="36" viewBox="0 0 256 256" xmlns="http://www.w3.org/2000/svg">
+          <rect width="256" height="256" rx="56" fill="#123763"/>
+          <path fill="#FFFFFF" d="M 52 62 A 10 10 0 0 1 62 52 H 78 A 10 10 0 0 1 88 62 V 168 H 194 A 10 10 0 0 1 204 178 V 194 A 10 10 0 0 1 194 204 H 66 A 14 14 0 0 1 52 190 Z"/>
+          <path fill="#F4A636" d="M 108 90 L 131 67 L 156 92 L 181 67 L 204 90 L 156 138 Z"/>
+        </svg>
+      </span>
       <span class="brand-name">LexiVault</span>
     </button>
 
