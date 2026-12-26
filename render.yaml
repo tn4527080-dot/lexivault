@@ -1,0 +1,15 @@
+services:
+  - type: web
+    name: lexivault
+    runtime: python
+    plan: free
+    buildCommand: python -m unittest discover -s tests
+    startCommand: python server.py
+    healthCheckPath: /api/health
+    envVars:
+      - key: PYTHON_VERSION
+        value: "3.12.8"
+      - key: LEXIVAULT_QUIET
+        value: "1"
+      - key: LEXIVAULT_BACKUP_GIST_TOKEN
+        sync: false

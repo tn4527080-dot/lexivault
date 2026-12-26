@@ -1,0 +1,17 @@
+{
+  "name": "LexiVault — Học từ vựng FSRS-6",
+  "short_name": "LexiVault",
+  "description": "Ứng dụng học từ vựng Tiếng Anh chuẩn Anki FSRS-6, phát âm Oxford, 5 chế độ học và 3 mini-game.",
+  "start_url": "/",
+  "display": "standalone",
+  "background_color": "#edf2f7",
+  "theme_color": "#1a5694",
+  "icons": [
+    {
+      "src": "./icon.svg",
+      "sizes": "any",
+      "type": "image/svg+xml",
+      "purpose": "any maskable"
+    }
+  ]
+}

@@ -1,0 +1,380 @@
+import base64
+import io
+import json
+import os
+import sys
+import tempfile
+import threading
+import unittest
+import urllib.error
+import urllib.request
+from pathlib import Path
+import zipfile
+
+sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
+import deploy_to_github  # noqa: E402
+import server  # noqa: E402
+
+
+def build_minimal_xlsx_with_empty_middle_cell() -> bytes:
+    """Create a valid .xlsx where A1='ephemeral', B1 is omitted (empty), C1='phù du'."""
+    content_types = """<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
+<Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types">
+  <Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/>
+  <Default Extension="xml" ContentType="application/xml"/>
+  <Override PartName="/xl/workbook.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet.main+xml"/>
+  <Override PartName="/xl/worksheets/sheet1.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.worksheet+xml"/>
+  <Override PartName="/xl/sharedStrings.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.sharedStrings+xml"/>
+</Types>"""
+    rels = """<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
+<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">
+  <Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/officeDocument" Target="xl/workbook.xml"/>
+</Relationships>"""
+    workbook = """<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
+<workbook xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main"
+          xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships">
+  <sheets>
+    <sheet name="Sheet1" sheetId="1" r:id="rId1"/>
+  </sheets>
+</workbook>"""
+    wb_rels = """<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
+<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">
+  <Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/worksheet" Target="worksheets/sheet1.xml"/>
+  <Relationship Id="rId2" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/sharedStrings" Target="sharedStrings.xml"/>
+</Relationships>"""
+    shared_strings = """<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
+<sst xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main" count="2" uniqueCount="2">
+  <si><t>ephemeral</t></si>
+  <si><t>phù du</t></si>
+</sst>"""
+    sheet1 = """<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
+<worksheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main">
+  <sheetData>
+    <row r="1">
+      <c r="A1" t="s"><v>0</v></c>
+      <c r="C1" t="s"><v>1</v></c>
+    </row>
+    <row r="2">
+      <c r="A2" t="inlineStr"><is><t>lantern</t></is></c>
+      <c r="B2" t="inlineStr"><is><t>n</t></is></c>
+      <c r="C2" t="inlineStr"><is><t>đèn lồng</t></is></c>
+    </row>
+  </sheetData>
+</worksheet>"""
+    buf = io.BytesIO()
+    with zipfile.ZipFile(buf, "w", zipfile.ZIP_DEFLATED) as zf:
+        zf.writestr("[Content_Types].xml", content_types)
+        zf.writestr("_rels/.rels", rels)
+        zf.writestr("xl/workbook.xml", workbook)
+        zf.writestr("xl/_rels/workbook.xml.rels", wb_rels)
+        zf.writestr("xl/sharedStrings.xml", shared_strings)
+        zf.writestr("xl/worksheets/sheet1.xml", sheet1)
+    return buf.getvalue()
+
+
+class LexiVaultBackendTests(unittest.TestCase):
+    def setUp(self) -> None:
+        os.environ["LEXIVAULT_QUIET"] = "1"
+        self.tmpdir = tempfile.TemporaryDirectory()
+        self.db_path = Path(self.tmpdir.name) / "test.sqlite3"
+        self.db = server.VaultDatabase(self.db_path, enable_cloud_backup=False)
+
+    def tearDown(self) -> None:
+        self.tmpdir.cleanup()
+
+    def test_auth_register_login_and_wrong_pin(self) -> None:
+        reg = self.db.register("Minh_Test", "2468")
+        self.assertTrue(reg["ok"])
+        self.assertEqual(reg["username"], "minh_test")
+        self.assertTrue(len(reg["token"]) > 16)
+
+        with self.assertRaises(FileExistsError):
+            self.db.register("minh_test", "9999")
+
+        ok_login = self.db.login("minh_test", "2468")
+        self.assertEqual(ok_login["token"], reg["token"])
+
+        with self.assertRaises(PermissionError):
+            self.db.login("minh_test", "0000")
+
+        with self.assertRaises(ValueError):
+            self.db.register("a", "123")
+
+    def test_merge_snapshots_preserves_enrichment_tombstones_and_seen_count(self) -> None:
+        snap_a = {
+            "schemaVersion": 1,
+            "decks": [
+                {"id": "d1", "name": "Old", "createdAt": 1, "updatedAt": 10, "deletedAt": None},
+                {"id": "d2", "name": "Temp", "createdAt": 2, "updatedAt": 50, "deletedAt": 50},
+            ],
+            "cards": [
+                {
+                    "id": "c1",
+                    "deckId": "d1",
+                    "word": "resilient",
+                    "meaning": "kiên cường",
+                    "audioUs": "https://www.oxfordlearnersdictionaries.com/us.mp3",
+                    "imageUrl": "https://example.org/img.jpg",
+                    "flashcardSeenCount": 2,
+                    "createdAt": 1,
+                    "updatedAt": 10,
+                    "deletedAt": None,
+                }
+            ],
+            "reviewLogs": [{"id": "r1", "cardId": "c1", "reviewedAt": 10}],
+            "settings": {"theme": "fjord", "highScores": {"rain": 120, "match": 10, "scramble": 0}, "updatedAt": 10},
+        }
+        snap_b = {
+            "schemaVersion": 1,
+            "decks": [
+                {"id": "d1", "name": "New", "createdAt": 1, "updatedAt": 20, "deletedAt": None},
+                {"id": "d2", "name": "Temp", "createdAt": 2, "updatedAt": 20, "deletedAt": None},
+            ],
+            "cards": [
+                {
+                    "id": "c1",
+                    "deckId": "d1",
+                    "word": "resilient",
+                    "meaning": "bền bỉ, kiên cường",
+                    "audioUs": "",
+                    "imageUrl": "",
+                    "flashcardSeenCount": 1,
+                    "createdAt": 1,
+                    "updatedAt": 30,
+                    "deletedAt": None,
+                }
+            ],
+            "reviewLogs": [
+                {"id": "r1", "cardId": "c1", "reviewedAt": 10},
+                {"id": "r2", "cardId": "c1", "reviewedAt": 30},
+            ],
+            "settings": {"theme": "oxford", "highScores": {"rain": 80, "match": 50, "scramble": 30}, "updatedAt": 25},
+        }
+
+        merged = server.merge_snapshots(snap_a, snap_b)
+        decks = {d["id"]: d for d in merged["decks"]}
+        self.assertEqual(decks["d1"]["name"], "New")
+        self.assertEqual(decks["d2"]["deletedAt"], 50)
+
+        card = merged["cards"][0]
+        self.assertEqual(card["meaning"], "bền bỉ, kiên cường")
+        self.assertEqual(card["audioUs"], "https://www.oxfordlearnersdictionaries.com/us.mp3")
+        self.assertEqual(card["imageUrl"], "https://example.org/img.jpg")
+        self.assertEqual(card["flashcardSeenCount"], 2)
+        self.assertEqual([r["id"] for r in merged["reviewLogs"]], ["r1", "r2"])
+        self.assertEqual(merged["settings"]["theme"], "oxford")
+        self.assertEqual(merged["settings"]["highScores"], {"rain": 120, "match": 50, "scramble": 30})
+
+    def test_xlsx_parser_preserves_column_alignment_with_empty_cells(self) -> None:
+        raw = build_minimal_xlsx_with_empty_middle_cell()
+        rows = server.parse_uploaded_file("vocab.xlsx", raw)
+        self.assertEqual(rows, [["ephemeral", "", "phù du"], ["lantern", "n", "đèn lồng"]])
+
+    def test_csv_and_text_parser(self) -> None:
+        csv_bytes = "word,meaning,pos\n\"resilient, strong\",\"kiên cường, bền bỉ\",adj\n".encode("utf-8")
+        rows = server.parse_uploaded_file("list.csv", csv_bytes)
+        self.assertEqual(rows[1], ["resilient, strong", "kiên cường, bền bỉ", "adj"])
+
+        txt_bytes = "tranquil - yên bình\nlantern : đèn lồng\n".encode("utf-8")
+        rows_txt = server.parse_uploaded_file("list.txt", txt_bytes)
+        self.assertEqual(rows_txt, [["tranquil", "yên bình"], ["lantern", "đèn lồng"]])
+
+    def test_parse_dictionaryapi_entries_extracts_definitions_examples_synonyms(self) -> None:
+        fixture = [
+            {
+                "word": "vivid",
+                "phonetics": [
+                    {"text": "/ˈvɪvɪd/", "audio": "https://api.dictionaryapi.dev/media/pronunciations/en/vivid-us.mp3"}
+                ],
+                "meanings": [
+                    {
+                        "partOfSpeech": "adjective",
+                        "synonyms": ["bright", "vivid"],
+                        "definitions": [
+                            {"definition": "Bright, intense.", "example": "vivid colours", "synonyms": ["brilliant"]},
+                            {"definition": "Second sense.", "example": "a vivid memory"},
+                        ],
+                    },
+                    {"partOfSpeech": "noun", "definitions": [{"definition": "A noun sense."}]},
+                ],
+            }
+        ]
+        parsed = server.parse_dictionaryapi_entries(fixture, "vivid")
+        self.assertEqual(parsed["definitionEn"], "(adjective) Bright, intense.\n(noun) A noun sense.")
+        self.assertEqual(parsed["examples"], ["vivid colours", "a vivid memory"])
+        self.assertEqual(parsed["synonyms"], ["bright", "brilliant"])
+        self.assertEqual(parsed["ipa"], "/ˈvɪvɪd/")
+        self.assertTrue(parsed["audioUs"].endswith("vivid-us.mp3"))
+        self.assertEqual(parsed["pos"], "adjective")
+
+        empty = server.parse_dictionaryapi_entries({"title": "No Definitions Found"}, "zzz")
+        self.assertEqual(empty["definitionEn"], "")
+        self.assertEqual(empty["synonyms"], [])
+
+    def test_merge_keeps_definition_fields_from_older_copy(self) -> None:
+        older = {"cards": [{"id": "c1", "definitionEn": "(adj) calm", "synonyms": ["calm"], "examples": ["x"], "updatedAt": 1}]}
+        newer = {"cards": [{"id": "c1", "definitionEn": "", "synonyms": [], "examples": [], "updatedAt": 2}]}
+        merged = server.merge_snapshots(older, newer)
+        card = merged["cards"][0]
+        self.assertEqual(card["definitionEn"], "(adj) calm")
+        self.assertEqual(card["synonyms"], ["calm"])
+        self.assertEqual(card["examples"], ["x"])
+
+    def test_merge_preserves_fsrs6_settings_and_bury_suspend_fields(self) -> None:
+        custom_w = [0.3] * 21
+        snap_a = {
+            "cards": [{"id": "c1", "suspended": False, "buriedUntil": None, "updatedAt": 10}],
+            "settings": {"enableFuzz": True, "updatedAt": 10},
+        }
+        snap_b = {
+            "cards": [{"id": "c1", "suspended": True, "buriedUntil": 999999999, "updatedAt": 20}],
+            "settings": {
+                "fsrsWeights": custom_w,
+                "enableFuzz": False,
+                "learningSteps": [1, 10, 30],
+                "maxInterval": 365,
+                "updatedAt": 20,
+            },
+        }
+        merged = server.merge_snapshots(snap_a, snap_b)
+        self.assertTrue(merged["cards"][0]["suspended"])
+        self.assertEqual(merged["cards"][0]["buriedUntil"], 999999999)
+        self.assertEqual(merged["settings"]["fsrsWeights"], custom_w)
+        self.assertFalse(merged["settings"]["enableFuzz"])
+        self.assertEqual(merged["settings"]["learningSteps"], [1, 10, 30])
+        self.assertEqual(merged["settings"]["maxInterval"], 365)
+
+    def test_audio_proxy_ssrf_allowlist(self) -> None:
+        self.assertTrue(
+            server.is_allowed_audio_url(
+                "https://www.oxfordlearnersdictionaries.com/media/english/us_pron/a/app/apple/apple__us_1.mp3"
+            )
+        )
+        self.assertTrue(server.is_allowed_audio_url("https://api.dictionaryapi.dev/media/a.mp3"))
+        self.assertFalse(server.is_allowed_audio_url("http://127.0.0.1:8765/api/health"))
+        self.assertFalse(server.is_allowed_audio_url("https://evil.example.com/a.mp3"))
+        self.assertFalse(server.is_allowed_audio_url("https://oxfordlearnersdictionaries.com.evil.com/a.mp3"))
+
+    def test_http_endpoints_end_to_end(self) -> None:
+        static_dir = Path(self.tmpdir.name) / "static"
+        static_dir.mkdir()
+        (static_dir / "app.js").write_text("export const x = 1;", encoding="utf-8")
+        (static_dir / "manifest.webmanifest").write_text('{"name":"LexiVault"}', encoding="utf-8")
+        handler = server.make_handler(self.db, static_dir, 0)
+        httpd = server.http.server.ThreadingHTTPServer(("127.0.0.1", 0), handler)
+        port = httpd.server_address[1]
+        t = threading.Thread(target=httpd.serve_forever, daemon=True)
+        t.start()
+        try:
+            # Verify MIME header for ES module .js and .webmanifest on Windows
+            with urllib.request.urlopen(f"http://127.0.0.1:{port}/app.js") as r:
+                self.assertIn("application/javascript", r.headers.get("Content-Type", ""))
+            with urllib.request.urlopen(f"http://127.0.0.1:{port}/manifest.webmanifest") as r:
+                self.assertIn("application/manifest+json", r.headers.get("Content-Type", ""))
+
+            # Verify Render HEAD /api/health returns 200
+            head_req = urllib.request.Request(f"http://127.0.0.1:{port}/api/health", method="HEAD")
+            with urllib.request.urlopen(head_req) as r:
+                self.assertEqual(r.status, 200)
+
+            # Verify SSRF returns 403 over HTTP
+            with self.assertRaises(urllib.error.HTTPError) as ctx:
+                urllib.request.urlopen(
+                    f"http://127.0.0.1:{port}/api/audio-proxy?url=http://127.0.0.1:80/secret"
+                )
+            self.assertEqual(ctx.exception.code, 403)
+
+            # Verify parse-file endpoint with xlsx
+            b64 = base64.b64encode(build_minimal_xlsx_with_empty_middle_cell()).decode("ascii")
+            req = urllib.request.Request(
+                f"http://127.0.0.1:{port}/api/parse-file",
+                data=json.dumps({"filename": "v.xlsx", "contentBase64": b64}).encode("utf-8"),
+                headers={"Content-Type": "application/json"},
+                method="POST",
+            )
+            with urllib.request.urlopen(req) as r:
+                body = json.loads(r.read().decode("utf-8"))
+                self.assertEqual(body["rows"][0], ["ephemeral", "", "phù du"])
+
+            # Verify register + sync
+            req_reg = urllib.request.Request(
+                f"http://127.0.0.1:{port}/api/auth/register",
+                data=json.dumps({"username": "learner1", "pin": "1234"}).encode("utf-8"),
+                headers={"Content-Type": "application/json"},
+                method="POST",
+            )
+            with urllib.request.urlopen(req_reg) as r:
+                reg = json.loads(r.read().decode("utf-8"))
+            req_sync = urllib.request.Request(
+                f"http://127.0.0.1:{port}/api/sync",
+                data=json.dumps({"snapshot": {"schemaVersion": 1, "decks": [], "cards": [], "reviewLogs": [], "settings": {"updatedAt": 1}}}).encode("utf-8"),
+                headers={
+                    "Content-Type": "application/json",
+                    "Authorization": f"Bearer {reg['token']}",
+                },
+                method="POST",
+            )
+            with urllib.request.urlopen(req_sync) as r:
+                synced = json.loads(r.read().decode("utf-8"))
+                self.assertTrue(synced["ok"])
+        finally:
+            httpd.shutdown()
+            httpd.server_close()
+
+    def test_accounts_backup_roundtrip_survives_ephemeral_restart(self) -> None:
+        snap = {
+            "schemaVersion": 1,
+            "decks": [{"id": "d1", "name": "Cloud Deck", "createdAt": 1, "updatedAt": 10, "deletedAt": None}],
+            "cards": [],
+            "reviewLogs": [],
+            "settings": {"theme": "midnight", "updatedAt": 10},
+        }
+        reg = self.db.register("cloud_user", "9876", snap)
+        backup = self.db.export_accounts_payload()
+        self.assertEqual(len(backup["accounts"]), 1)
+
+        # Simulate brand-new empty SQLite container on Render restart
+        db2_path = Path(self.tmpdir.name) / "fresh_container.sqlite3"
+        db2 = server.VaultDatabase(db2_path, enable_cloud_backup=False)
+        imported = db2.import_accounts_payload(backup)
+        self.assertEqual(imported, 1)
+
+        logged = db2.login("cloud_user", "9876")
+        self.assertEqual(logged["token"], reg["token"])
+        self.assertEqual(logged["snapshot"]["decks"][0]["name"], "Cloud Deck")
+
+        synced = db2.sync_by_token(reg["token"], None)
+        self.assertEqual(synced["username"], "cloud_user")
+
+    def test_deploy_file_collector_allowlist_and_exclusions(self) -> None:
+        files = deploy_to_github.collect_deploy_files(server.ROOT_DIR)
+        for required in (
+            "server.py",
+            "render.yaml",
+            "requirements.txt",
+            "Procfile",
+            "static/index.html",
+            "static/sw.js",
+            "static/manifest.webmanifest",
+            "static/icon.svg",
+        ):
+            self.assertIn(required, files, f"Missing deploy file: {required}")
+        for rel_path in files:
+            self.assertFalse(rel_path.startswith("data/"), f"Must never upload data/: {rel_path}")
+            self.assertFalse(rel_path.endswith(".sqlite3"), f"Must never upload sqlite3: {rel_path}")
+            self.assertFalse(rel_path.endswith(".pyc"), f"Must never upload .pyc: {rel_path}")
+            self.assertNotIn("\\", rel_path, f"Paths must use POSIX forward slashes: {rel_path}")
+
+    def test_sanitize_token_strips_ctrl_v_and_quotes(self) -> None:
+        self.assertEqual(
+            deploy_to_github.sanitize_token("\x16 'ghp_Abc123' \r\n"),
+            "ghp_Abc123",
+        )
+        self.assertEqual(
+            deploy_to_github.sanitize_token('Bearer "ghp_XYZ789"'),
+            "ghp_XYZ789",
+        )
+
+
+if __name__ == "__main__":
+    unittest.main()

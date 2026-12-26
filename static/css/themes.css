@@ -1,0 +1,277 @@
+/**
+ * 6 Switchable background styles & color palettes (UI/UX Pro Max contrast-verified >= 4.5:1).
+ * Themes alter ONLY background texture and color tokens — layout stays locked.
+ */
+
+:root,
+[data-theme="fjord"] {
+  color-scheme: light;
+  --bg-canvas: #edf2f7;
+  --bg-pattern: radial-gradient(#c6d2e1 1.05px, transparent 1.05px);
+  --bg-pattern-size: 20px 20px;
+  --surface: #f7fafc;
+  --surface-subtle: #e6eef6;
+  --card: #ffffff;
+  --card-elevated: #ffffff;
+  --card-highlight: inset 0 1px 0 rgba(255, 255, 255, 0.85);
+  --ink: #131e2c;
+  --ink-secondary: #2e3f54;
+  --muted: #4b5e75;
+  --border: #d3dde8;
+  --border-strong: #b0c1d4;
+  --accent: #1a5694;
+  --accent-hover: #144477;
+  --accent-soft: #dce9f7;
+  --accent-ink: #ffffff;
+  --rating-again: #c83737;
+  --rating-again-bg: #fdeaea;
+  --rating-hard: #b45d05;
+  --rating-hard-bg: #fef1e0;
+  --rating-good: #186b42;
+  --rating-good-bg: #e3f5ec;
+  --rating-easy: #1e56c9;
+  --rating-easy-bg: #e5effe;
+  --shadow-card: 0 14px 36px rgba(19, 30, 44, 0.08), 0 2px 6px rgba(19, 30, 44, 0.04);
+  --shadow-hover: 0 14px 28px rgba(19, 30, 44, 0.11), 0 3px 8px rgba(19, 30, 44, 0.05);
+  --shadow-sm: 0 2px 10px rgba(19, 30, 44, 0.055);
+  --keycap-bg: #eff4f9;
+  --keycap-border: #c5d1df;
+  --heat-0: #e1e8f0;
+  --heat-1: #b8d5f0;
+  --heat-2: #6fa6da;
+  --heat-3: #2e74b5;
+  --heat-4: #1a5694;
+  --chart-bar: #639cd1;
+  --chart-bar-today: #1a5694;
+  --chart-bar-hover: #144477;
+}
+
+[data-theme="forest"] {
+  color-scheme: light;
+  --bg-canvas: #ebf2ed;
+  --bg-pattern: repeating-linear-gradient(
+    -45deg,
+    rgba(28, 102, 68, 0.048) 0,
+    rgba(28, 102, 68, 0.048) 1px,
+    transparent 1px,
+    transparent 14px
+  );
+  --bg-pattern-size: 20px 20px;
+  --surface: #f4f9f6;
+  --surface-subtle: #e1ede5;
+  --card: #ffffff;
+  --card-elevated: #ffffff;
+  --card-highlight: inset 0 1px 0 rgba(255, 255, 255, 0.85);
+  --ink: #13251b;
+  --ink-secondary: #294134;
+  --muted: #455e50;
+  --border: #ccdbd1;
+  --border-strong: #a7c0b0;
+  --accent: #1b6844;
+  --accent-hover: #145235;
+  --accent-soft: #d5eae0;
+  --accent-ink: #ffffff;
+  --rating-again: #c4363a;
+  --rating-again-bg: #fce9e9;
+  --rating-hard: #b35e06;
+  --rating-hard-bg: #fcf0df;
+  --rating-good: #1b6844;
+  --rating-good-bg: #e1f2e8;
+  --rating-easy: #1c5ea0;
+  --rating-easy-bg: #e3eff9;
+  --shadow-card: 0 14px 36px rgba(19, 37, 27, 0.08), 0 2px 6px rgba(19, 37, 27, 0.04);
+  --shadow-hover: 0 14px 28px rgba(19, 37, 27, 0.11), 0 3px 8px rgba(19, 37, 27, 0.05);
+  --shadow-sm: 0 2px 10px rgba(19, 37, 27, 0.05);
+  --keycap-bg: #edf4ef;
+  --keycap-border: #bdd2c5;
+  --heat-0: #dbe6de;
+  --heat-1: #b2d7c3;
+  --heat-2: #6bb18d;
+  --heat-3: #33875d;
+  --heat-4: #1b6844;
+  --chart-bar: #5ea983;
+  --chart-bar-today: #1b6844;
+  --chart-bar-hover: #145235;
+}
+
+[data-theme="midnight"] {
+  color-scheme: dark;
+  --bg-canvas: #0d1520;
+  --bg-pattern:
+    radial-gradient(ellipse 80% 50% at 20% 0%, rgba(56, 189, 248, 0.15), transparent 60%),
+    radial-gradient(ellipse 65% 45% at 85% 95%, rgba(99, 102, 241, 0.13), transparent 60%),
+    radial-gradient(rgba(148, 163, 184, 0.13) 1px, transparent 1px);
+  --bg-pattern-size: 100% 100%, 100% 100%, 26px 26px;
+  --surface: #131e2e;
+  --surface-subtle: #1a283d;
+  --card: #182538;
+  --card-elevated: #1e2e45;
+  --card-highlight: inset 0 1px 0 rgba(255, 255, 255, 0.06);
+  --ink: #edf3f9;
+  --ink-secondary: #c9d7e6;
+  --muted: #98abc0;
+  --border: #273952;
+  --border-strong: #3b5375;
+  --accent: #38bdf8;
+  --accent-hover: #7dd3fc;
+  --accent-soft: #163350;
+  --accent-ink: #061b2c;
+  --rating-again: #f87171;
+  --rating-again-bg: #3b1c23;
+  --rating-hard: #fbbf24;
+  --rating-hard-bg: #3a2d15;
+  --rating-good: #34d399;
+  --rating-good-bg: #12362a;
+  --rating-easy: #60a5fa;
+  --rating-easy-bg: #172f4f;
+  --shadow-card: 0 18px 42px rgba(3, 8, 16, 0.5), 0 2px 8px rgba(3, 8, 16, 0.35);
+  --shadow-hover: 0 18px 36px rgba(3, 8, 16, 0.55), 0 4px 10px rgba(3, 8, 16, 0.35);
+  --shadow-sm: 0 2px 12px rgba(3, 8, 16, 0.35);
+  --keycap-bg: #0f1a29;
+  --keycap-border: #334966;
+  --heat-0: #213248;
+  --heat-1: #1a476a;
+  --heat-2: #1f6c9a;
+  --heat-3: #2a97cb;
+  --heat-4: #38bdf8;
+  --chart-bar: #2a8cc4;
+  --chart-bar-today: #38bdf8;
+  --chart-bar-hover: #7dd3fc;
+}
+
+[data-theme="oxford"] {
+  color-scheme: light;
+  --bg-canvas: #f5efe6;
+  --bg-pattern: repeating-linear-gradient(
+    to bottom,
+    transparent 0,
+    transparent 27px,
+    rgba(139, 38, 53, 0.065) 27px,
+    rgba(139, 38, 53, 0.065) 28px
+  );
+  --bg-pattern-size: 100% 28px;
+  --surface: #faf6f0;
+  --surface-subtle: #efe7dc;
+  --card: #fffdf9;
+  --card-elevated: #fffdf9;
+  --card-highlight: inset 0 1px 0 rgba(255, 255, 255, 0.9);
+  --ink: #221915;
+  --ink-secondary: #42332c;
+  --muted: #67574e;
+  --border: #ded2c2;
+  --border-strong: #c5b49f;
+  --accent: #8b2635;
+  --accent-hover: #6e1c28;
+  --accent-soft: #f3dce0;
+  --accent-ink: #ffffff;
+  --rating-again: #b32f2f;
+  --rating-again-bg: #f9e4e4;
+  --rating-hard: #b05e07;
+  --rating-hard-bg: #f9eedd;
+  --rating-good: #216a43;
+  --rating-good-bg: #e3f2e9;
+  --rating-easy: #225496;
+  --rating-easy-bg: #e5edf8;
+  --shadow-card: 0 14px 34px rgba(34, 25, 21, 0.09), 0 2px 6px rgba(34, 25, 21, 0.05);
+  --shadow-hover: 0 14px 28px rgba(34, 25, 21, 0.13), 0 3px 8px rgba(34, 25, 21, 0.06);
+  --shadow-sm: 0 2px 10px rgba(34, 25, 21, 0.06);
+  --keycap-bg: #f1e9de;
+  --keycap-border: #d2c3af;
+  --heat-0: #e7ddd0;
+  --heat-1: #dfb9be;
+  --heat-2: #c98690;
+  --heat-3: #a8505e;
+  --heat-4: #8b2635;
+  --chart-bar: #b9626f;
+  --chart-bar-today: #8b2635;
+  --chart-bar-hover: #6e1c28;
+}
+
+[data-theme="sakura"] {
+  color-scheme: light;
+  --bg-canvas: #f9f0f3;
+  --bg-pattern:
+    radial-gradient(circle at 12% 18%, rgba(235, 162, 185, 0.34), transparent 36%),
+    radial-gradient(circle at 86% 80%, rgba(240, 180, 198, 0.3), transparent 38%),
+    radial-gradient(circle at 75% 15%, rgba(255, 214, 226, 0.38), transparent 28%);
+  --bg-pattern-size: 100% 100%;
+  --surface: #fdf7f9;
+  --surface-subtle: #f5e6ec;
+  --card: #ffffff;
+  --card-elevated: #ffffff;
+  --card-highlight: inset 0 1px 0 rgba(255, 255, 255, 0.9);
+  --ink: #291a23;
+  --ink-secondary: #48333f;
+  --muted: #69515f;
+  --border: #e6d2da;
+  --border-strong: #d0b2bf;
+  --accent: #b5375c;
+  --accent-hover: #962a4a;
+  --accent-soft: #f6dbe3;
+  --accent-ink: #ffffff;
+  --rating-again: #c12e43;
+  --rating-again-bg: #fce4e8;
+  --rating-hard: #b36108;
+  --rating-hard-bg: #fcf0df;
+  --rating-good: #1f6d46;
+  --rating-good-bg: #e4f3eb;
+  --rating-easy: #245ca8;
+  --rating-easy-bg: #e6effb;
+  --shadow-card: 0 14px 34px rgba(41, 26, 35, 0.08), 0 2px 6px rgba(41, 26, 35, 0.04);
+  --shadow-hover: 0 14px 28px rgba(41, 26, 35, 0.12), 0 3px 8px rgba(41, 26, 35, 0.05);
+  --shadow-sm: 0 2px 10px rgba(41, 26, 35, 0.05);
+  --keycap-bg: #f6ecf0;
+  --keycap-border: #dbc2cd;
+  --heat-0: #ebd9e0;
+  --heat-1: #e8b3c3;
+  --heat-2: #d9829d;
+  --heat-3: #cb5d7f;
+  --heat-4: #b5375c;
+  --chart-bar: #d4718f;
+  --chart-bar-today: #b5375c;
+  --chart-bar-hover: #962a4a;
+}
+
+[data-theme="obsidian"] {
+  color-scheme: dark;
+  --bg-canvas: #141417;
+  --bg-pattern:
+    linear-gradient(rgba(255, 255, 255, 0.032) 1px, transparent 1px),
+    linear-gradient(90deg, rgba(255, 255, 255, 0.032) 1px, transparent 1px);
+  --bg-pattern-size: 24px 24px;
+  --surface: #1c1c20;
+  --surface-subtle: #25252b;
+  --card: #222227;
+  --card-elevated: #292930;
+  --card-highlight: inset 0 1px 0 rgba(255, 255, 255, 0.055);
+  --ink: #ededf0;
+  --ink-secondary: #cdcdd5;
+  --muted: #a1a1ac;
+  --border: #33333b;
+  --border-strong: #484854;
+  --accent: #e89c36;
+  --accent-hover: #f3b159;
+  --accent-soft: #3a2c19;
+  --accent-ink: #1a1104;
+  --rating-again: #f87171;
+  --rating-again-bg: #3b1e1e;
+  --rating-hard: #fbbf24;
+  --rating-hard-bg: #3b2f16;
+  --rating-good: #34d399;
+  --rating-good-bg: #153629;
+  --rating-easy: #60a5fa;
+  --rating-easy-bg: #182c47;
+  --shadow-card: 0 18px 40px rgba(0, 0, 0, 0.48), 0 2px 8px rgba(0, 0, 0, 0.32);
+  --shadow-hover: 0 18px 34px rgba(0, 0, 0, 0.55), 0 4px 10px rgba(0, 0, 0, 0.34);
+  --shadow-sm: 0 2px 12px rgba(0, 0, 0, 0.28);
+  --keycap-bg: #18181c;
+  --keycap-border: #3f3f4a;
+  --heat-0: #2b2b32;
+  --heat-1: #5a411f;
+  --heat-2: #8c6223;
+  --heat-3: #bd7e2a;
+  --heat-4: #e89c36;
+  --chart-bar: #b97d2c;
+  --chart-bar-today: #e89c36;
+  --chart-bar-hover: #f3b159;
+}

@@ -1,0 +1,281 @@
+/**
+ * Vocabulary file parser & batched Oxford audio + image enrichment client.
+ */
+
+export const SAMPLE_CSV_CONTENT = [
+  "word,meaning,pos,example",
+  "tranquil,yên bình tĩnh lặng,adj,The lake looked tranquil at sunrise.",
+  "lantern,đèn lồng,n,A paper lantern hung beside the doorway.",
+  "tenacious,bền bỉ kiên quyết,adj,She is tenacious when solving hard problems.",
+  "vivid,sống động rõ nét,adj,He gave a vivid description of the festival.",
+].join("\n");
+
+function parseDelimitedLine(line, delim) {
+  const result = [];
+  let cur = "";
+  let inQuotes = false;
+  for (let i = 0; i < line.length; i++) {
+    const ch = line[i];
+    if (ch === '"') {
+      if (inQuotes && line[i + 1] === '"') {
+        cur += '"';
+        i += 1;
+      } else {
+        inQuotes = !inQuotes;
+      }
+    } else if (ch === delim && !inQuotes) {
+      result.push(cur.trim());
+      cur = "";
+    } else {
+      cur += ch;
+    }
+  }
+  result.push(cur.trim());
+  return result;
+}
+
+export function parseRawTextToRows(text) {
+  const cleaned = String(text || "").replace(/^\uFEFF/, "");
+  const lines = cleaned.split(/\r?\n/).map((l) => l.trim()).filter(Boolean);
+  if (!lines.length) return [];
+
+  const first = lines[0];
+  let delim = null;
+  if (first.includes("\t")) delim = "\t";
+  else if (first.includes(";") && !first.includes(",")) delim = ";";
+  else if (first.includes(",")) delim = ",";
+
+  if (delim) {
+    return lines.map((line) => parseDelimitedLine(line, delim)).filter((r) => r.some(Boolean));
+  }
+
+  return lines.map((line) => {
+    for (const sep of [" - ", " – ", " : ", ": ", " | "]) {
+      const idx = line.indexOf(sep);
+      if (idx > 0) {
+        return line.split(sep).map((p) => p.trim());
+      }
+    }
+    return [line];
+  });
+}
+
+function arrayBufferToBase64(buffer) {
+  const bytes = new Uint8Array(buffer);
+  let binary = "";
+  const chunk = 0x8000;
+  for (let i = 0; i < bytes.length; i += chunk) {
+    binary += String.fromCharCode(...bytes.subarray(i, i + chunk));
+  }
+  return btoa(binary);
+}
+
+export async function parseImportFile(file) {
+  const name = file.name || "";
+  const lower = name.toLowerCase();
+
+  if (lower.endsWith(".xlsx")) {
+    const buffer = await file.arrayBuffer();
+    const contentBase64 = arrayBufferToBase64(buffer);
+    const resp = await fetch("/api/parse-file", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ filename: name, contentBase64 }),
+    });
+    const data = await resp.json();
+    if (!resp.ok || !data.ok) {
+      throw new Error(
+        data.error || "Không đọc được file Excel. Hãy lưu dưới dạng .CSV hoặc dán trực tiếp."
+      );
+    }
+    return data.rows || [];
+  }
+
+  const text = await file.text();
+  if (lower.endsWith(".json")) {
+    const parsed = JSON.parse(text);
+    const items = Array.isArray(parsed) ? parsed : parsed.cards || parsed.words || [];
+    return items.map((item) => {
+      if (Array.isArray(item)) return item.map((c) => String(c || "").trim());
+      return [
+        String(item.word || item.term || item.en || "").trim(),
+        String(item.meaning || item.definition || item.vi || "").trim(),
+        String(item.pos || "").trim(),
+        String(item.example || "").trim(),
+      ];
+    });
+  }
+
+  return parseRawTextToRows(text);
+}
+
+export function guessColumnMapping(rows) {
+  if (!rows.length) {
+    return { hasHeader: false, wordCol: 0, meaningCol: 1, posCol: -1, exampleCol: -1 };
+  }
+  const first = rows[0].map((c) => String(c || "").toLowerCase().trim());
+  const headerKeywords = [
+    "word", "term", "english", "vocab", "từ", "từ vựng",
+    "meaning", "definition", "vietnamese", "nghĩa", "pos", "example", "ví dụ",
+  ];
+  const hasHeader = first.some((cell) => headerKeywords.some((kw) => cell === kw || cell.includes(kw)));
+  let wordCol = 0;
+  let meaningCol = first.length > 1 ? 1 : 0;
+  let posCol = -1;
+  let exampleCol = -1;
+
+  if (hasHeader) {
+    first.forEach((cell, idx) => {
+      if (/^(word|term|english|vocab|từ)/.test(cell)) wordCol = idx;
+      else if (/^(meaning|definition|vietnamese|nghĩa)/.test(cell)) meaningCol = idx;
+      else if (/^(pos|type|part|từ loại)/.test(cell)) posCol = idx;
+      else if (/^(example|sentence|ví dụ)/.test(cell)) exampleCol = idx;
+    });
+  } else if (first.length >= 3) {
+    // Check common format: word, pos, meaning
+    const secondSample = rows.slice(0, 5).map((r) => (r[1] || "").toLowerCase().trim());
+    const looksLikePos = secondSample.some((v) =>
+      ["n", "v", "adj", "adv", "prep", "noun", "verb", "adjective"].includes(v)
+    );
+    if (looksLikePos) {
+      posCol = 1;
+      meaningCol = 2;
+      exampleCol = first.length >= 4 ? 3 : -1;
+    } else {
+      exampleCol = 2;
+    }
+  }
+
+  return { hasHeader, wordCol, meaningCol, posCol, exampleCol };
+}
+
+async function fallbackBrowserEnrich(word) {
+  const result = {
+    ipa: "",
+    pos: "",
+    audioUk: "",
+    audioUs: "",
+    audioSource: "",
+    imageUrl: "",
+    definitionEn: "",
+    examples: [],
+    synonyms: [],
+  };
+  const wordLow = String(word || "").trim().toLowerCase();
+  try {
+    const r = await fetch(`https://api.dictionaryapi.dev/api/v2/entries/en/${encodeURIComponent(word)}`);
+    if (r.ok) {
+      const data = await r.json();
+      if (Array.isArray(data) && data.length) {
+        const defs = [];
+        const seenPos = new Set();
+        const seenEx = new Set();
+        const seenSyn = new Set();
+        const addSyn = (cand) => {
+          const s = String(cand || "").trim();
+          const low = s.toLowerCase();
+          if (!s || low === wordLow || seenSyn.has(low) || result.synonyms.length >= 6) return;
+          seenSyn.add(low);
+          result.synonyms.push(s);
+        };
+        for (const entry of data) {
+          for (const ph of entry.phonetics || []) {
+            if (!result.ipa && ph.text) result.ipa = ph.text;
+            if (ph.audio && ph.audio.startsWith("http")) {
+              const low = ph.audio.toLowerCase();
+              if ((low.includes("-uk") || low.includes("_gb")) && !result.audioUk) result.audioUk = ph.audio;
+              else if ((low.includes("-us") || low.includes("_us")) && !result.audioUs) result.audioUs = ph.audio;
+              else if (!result.audioUs) result.audioUs = ph.audio;
+            }
+          }
+          for (const meaning of entry.meanings || []) {
+            const pos = String(meaning.partOfSpeech || "").trim();
+            if (!result.pos && pos) result.pos = pos;
+            for (const s of meaning.synonyms || []) addSyn(s);
+            for (const defn of meaning.definitions || []) {
+              const dText = String(defn.definition || "").trim();
+              if (dText && defs.length < 3 && !seenPos.has(pos.toLowerCase())) {
+                seenPos.add(pos.toLowerCase());
+                defs.push(pos ? `(${pos}) ${dText}` : dText);
+              }
+              const ex = String(defn.example || "").trim();
+              if (ex && !seenEx.has(ex.toLowerCase()) && result.examples.length < 4) {
+                seenEx.add(ex.toLowerCase());
+                result.examples.push(ex);
+              }
+              for (const s of defn.synonyms || []) addSyn(s);
+            }
+          }
+        }
+        result.definitionEn = defs.join("\n");
+        if (result.audioUk || result.audioUs) result.audioSource = "DictionaryAPI";
+      }
+    }
+  } catch {
+    // Ignore fallback error.
+  }
+
+  try {
+    const w = await fetch(`https://en.wikipedia.org/api/rest_v1/page/summary/${encodeURIComponent(word)}`);
+    if (w.ok) {
+      const d = await w.json();
+      if (d?.type !== "disambiguation" && d?.thumbnail?.source?.startsWith("https://")) {
+        result.imageUrl = d.thumbnail.source;
+      }
+    }
+  } catch {
+    // Ignore.
+  }
+
+  if (!result.imageUrl) {
+    try {
+      const ov = await fetch(`https://api.openverse.org/v1/images/?q=${encodeURIComponent(word)}&page_size=2`);
+      if (ov.ok) {
+        const d = await ov.json();
+        const hit = (d.results || []).find((x) => (x.url || x.thumbnail || "").startsWith("https://"));
+        if (hit) result.imageUrl = hit.url || hit.thumbnail;
+      }
+    } catch {
+      // Ignore.
+    }
+  }
+
+  return result;
+}
+
+export async function enrichWordsBatched(words, onProgress) {
+  const unique = [...new Set(words.map((w) => w.trim()).filter(Boolean))];
+  const map = {};
+  const batchSize = 8;
+  let done = 0;
+
+  for (let i = 0; i < unique.length; i += batchSize) {
+    const batch = unique.slice(i, i + batchSize);
+    let backendOk = false;
+    try {
+      const resp = await fetch("/api/enrich", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ words: batch }),
+      });
+      if (resp.ok) {
+        const data = await resp.json();
+        if (data.ok && data.results) {
+          Object.assign(map, data.results);
+          backendOk = true;
+        }
+      }
+    } catch {
+      // Fall back to direct browser lookup when running statically.
+    }
+    if (!backendOk) {
+      const entries = await Promise.all(
+        batch.map(async (word) => [word, await fallbackBrowserEnrich(word)])
+      );
+      for (const [w, res] of entries) map[w] = res;
+    }
+    done += batch.length;
+    if (onProgress) onProgress(done, unique.length);
+  }
+  return map;
+}
