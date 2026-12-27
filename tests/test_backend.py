@@ -375,6 +375,122 @@ class LexiVaultBackendTests(unittest.TestCase):
             "ghp_XYZ789",
         )
 
+    def test_wikipedia_image_relevance_filters_noise_and_non_nouns(self) -> None:
+        good = {
+            "type": "standard",
+            "title": "Lantern",
+            "description": "Portable lighting device",
+            "extract": "A lantern is a source of lighting, often portable.",
+            "thumbnail": {"source": "https://upload.wikimedia.org/wikipedia/commons/thumb/a/lantern.jpg"},
+        }
+        self.assertTrue(server.is_relevant_wikipedia_summary(good, "lantern", "noun"))
+        self.assertFalse(server.is_relevant_wikipedia_summary(good, "lantern", "adjective"))
+        self.assertFalse(server.is_relevant_wikipedia_summary(good, "lantern", "verb"))
+        self.assertFalse(
+            server.is_relevant_wikipedia_summary({**good, "type": "disambiguation"}, "lantern", "noun")
+        )
+        self.assertFalse(
+            server.is_relevant_wikipedia_summary(
+                {**good, "description": "2019 American horror film"}, "lantern", "noun"
+            )
+        )
+        self.assertFalse(
+            server.is_relevant_wikipedia_summary(
+                {**good, "description": "Song by a British band"}, "lantern", "noun"
+            )
+        )
+        self.assertFalse(
+            server.is_relevant_wikipedia_summary(
+                {**good, "thumbnail": {"source": "https://upload.wikimedia.org/wikipedia/commons/Flag_of_Japan.svg"}},
+                "lantern",
+                "noun",
+            )
+        )
+
+    def test_openverse_scoring_prefers_relevant_photograph_and_skips_noise(self) -> None:
+        photo = {
+            "url": "https://images.example.org/red-lantern.jpg",
+            "thumbnail": "https://api.openverse.org/v1/images/123/thumb/",
+            "title": "Red lantern at night",
+            "tags": [{"name": "lantern"}, {"name": "light"}],
+            "category": "photograph",
+            "width": 1200,
+            "height": 800,
+        }
+        untitled = {
+            "url": "https://images.example.org/misc.png",
+            "title": "Untitled",
+            "tags": [],
+            "category": "illustration",
+            "width": 600,
+            "height": 600,
+        }
+        logo_noise = {
+            "url": "https://images.example.org/company-logo.png",
+            "title": "Lantern logo diagram",
+            "tags": [],
+            "category": "illustration",
+            "width": 600,
+            "height": 600,
+        }
+        tiny = {
+            "url": "https://images.example.org/tiny.jpg",
+            "title": "lantern",
+            "category": "photograph",
+            "width": 80,
+            "height": 80,
+        }
+
+        scored_photo = server.score_openverse_item(photo, ["lantern"])
+        scored_untitled = server.score_openverse_item(untitled, ["lantern"])
+        self.assertIsNotNone(scored_photo)
+        self.assertIsNotNone(scored_untitled)
+        assert scored_photo is not None and scored_untitled is not None
+        self.assertEqual(scored_photo[1], "https://images.example.org/red-lantern.jpg")
+        self.assertGreater(scored_photo[0], scored_untitled[0])
+        self.assertIsNone(server.score_openverse_item(logo_noise, ["lantern"]))
+        self.assertIsNone(server.score_openverse_item(tiny, ["lantern"]))
+
+    def test_http_search_images_validation(self) -> None:
+        static_dir = Path(self.tmpdir.name) / "static_img"
+        static_dir.mkdir()
+        handler = server.make_handler(self.db, static_dir, 0)
+        httpd = server.http.server.ThreadingHTTPServer(("127.0.0.1", 0), handler)
+        port = httpd.server_address[1]
+        t = threading.Thread(target=httpd.serve_forever, daemon=True)
+        t.start()
+        try:
+            with self.assertRaises(urllib.error.HTTPError) as ctx:
+                urllib.request.urlopen(f"http://127.0.0.1:{port}/api/search-images")
+            self.assertEqual(ctx.exception.code, 400)
+        finally:
+            httpd.shutdown()
+            httpd.server_close()
+
+    def test_sync_recovers_from_gist_when_accounts_empty(self) -> None:
+        # Prepare a backup snapshot from a populated database
+        src_db_path = Path(self.tmpdir.name) / "src.sqlite3"
+        src_db = server.VaultDatabase(src_db_path, enable_cloud_backup=False)
+        reg = src_db.register("recover_user", "1234", {"decks": [], "cards": [], "reviewLogs": [], "settings": {"updatedAt": 1}})
+        payload = src_db.export_accounts_payload()
+
+        # Simulate a fresh container whose initial boot restore failed transiently
+        fresh_db_path = Path(self.tmpdir.name) / "fresh_recover.sqlite3"
+        fresh_db = server.VaultDatabase(fresh_db_path, enable_cloud_backup=False)
+        fresh_db._backup_token = "fake_token_for_test"
+        restore_calls = 0
+
+        def fake_restore() -> None:
+            nonlocal restore_calls
+            restore_calls += 1
+            fresh_db.import_accounts_payload(payload)
+
+        fresh_db._restore_from_gist_if_empty = fake_restore  # type: ignore[method-assign]
+        res = fresh_db.sync_by_token(reg["token"], None)
+        self.assertTrue(res["ok"])
+        self.assertEqual(res["username"], "recover_user")
+        self.assertEqual(restore_calls, 1)
+
 
 if __name__ == "__main__":
     unittest.main()

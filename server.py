@@ -430,6 +430,206 @@ def parse_dictionaryapi_entries(data: Any, word: str = "") -> dict[str, Any]:
     return parsed
 
 
+WIKIPEDIA_NOISE_RE = re.compile(
+    r"\b(film|movie|song|album|single|band|singer|rapper|actor|actress|politician|"
+    r"footballer|player|cricketer|novel|book|television|tv series|video game|episode|"
+    r"manga|anime|municipality|commune|county|district|village|township|surname|"
+    r"given name|company|corporation|brand|record label|magazine|newspaper|podcast|"
+    r"software|cryptocurrency)\b",
+    re.IGNORECASE,
+)
+IMAGE_NOISE_URL_RE = re.compile(
+    r"(\.svg(\?|$)|\.tif|\.pdf|flag_of_|coat_of_arms|locator_map|blank_map|signature|logo|emblem|icon_)",
+    re.IGNORECASE,
+)
+OPENVERSE_NOISE_TITLE_RE = re.compile(
+    r"\b(logo|screenshot|diagram|map|flag|document|poster|flyer|receipt|scan|chart|table|text|page)\b",
+    re.IGNORECASE,
+)
+NON_NOUN_POS_SET = {
+    "v",
+    "verb",
+    "adj",
+    "adjective",
+    "adv",
+    "adverb",
+    "prep",
+    "preposition",
+    "conj",
+    "conjunction",
+    "pron",
+    "pronoun",
+    "interj",
+    "interjection",
+    "det",
+    "determiner",
+    "aux",
+}
+
+
+def is_relevant_wikipedia_summary(
+    summary: dict[str, Any] | None, word: str, pos: str = ""
+) -> bool:
+    if not isinstance(summary, dict) or summary.get("type") == "disambiguation":
+        return False
+    pos_clean = str(pos or "").strip().lower().rstrip(".")
+    if pos_clean in NON_NOUN_POS_SET:
+        return False
+    thumb = (summary.get("thumbnail") or {}).get("source")
+    if not isinstance(thumb, str) or not thumb.startswith("https://"):
+        return False
+    if IMAGE_NOISE_URL_RE.search(thumb):
+        return False
+    desc_text = f"{summary.get('description') or ''} {str(summary.get('extract') or '')[:220]}"
+    if WIKIPEDIA_NOISE_RE.search(desc_text):
+        return False
+    return True
+
+
+def score_openverse_item(
+    item: dict[str, Any], query_words: list[str]
+) -> tuple[int, str] | None:
+    if not isinstance(item, dict):
+        return None
+    url = str(item.get("url") or "").strip()
+    if not url.startswith("https://") or IMAGE_NOISE_URL_RE.search(url):
+        return None
+    width = item.get("width")
+    height = item.get("height")
+    w_num = int(width) if isinstance(width, (int, float)) and width > 0 else 0
+    h_num = int(height) if isinstance(height, (int, float)) and height > 0 else 0
+    if (w_num and w_num < 150) or (h_num and h_num < 120):
+        return None
+
+    title = str(item.get("title") or "").lower()
+    tags = " ".join(
+        str(t.get("name") or "") for t in (item.get("tags") or []) if isinstance(t, dict)
+    ).lower()
+    score = 0
+    for tok in query_words:
+        if re.search(rf"\b{re.escape(tok)}\b", title):
+            score += 4
+            break
+    for tok in query_words:
+        if re.search(rf"\b{re.escape(tok)}\b", tags):
+            score += 3
+            break
+    if str(item.get("category") or "").lower() == "photograph":
+        score += 2
+    if w_num and h_num and 0.6 <= (w_num / h_num) <= 2.2:
+        score += 1
+    if OPENVERSE_NOISE_TITLE_RE.search(title):
+        score -= 4
+    if score < 0:
+        return None
+    return score, url
+
+
+def search_image_candidates(
+    word: str, pos: str = "", query_override: str = "", limit: int = 6
+) -> list[dict[str, str]]:
+    search_q = (query_override or word or "").strip()
+    if not search_q:
+        return []
+    clean = search_q.lower()
+    tokens = [t for t in re.findall(r"[a-z0-9]+", clean) if len(t) >= 2]
+    max_items = max(1, min(12, int(limit or 6)))
+    candidates: list[tuple[int, dict[str, str]]] = []
+    seen_urls: set[str] = set()
+
+    def add_cand(score: int, url: str, title: str, source: str) -> None:
+        if not url or not url.startswith("https://") or url in seen_urls:
+            return
+        seen_urls.add(url)
+        candidates.append((score, {"url": url, "title": title[:120], "source": source}))
+
+    # 0. Optional Pexels API (high-quality photographic matches when configured)
+    pexels_key = os.environ.get("PEXELS_API_KEY", "").strip()
+    if pexels_key:
+        try:
+            px_url = f"https://api.pexels.com/v1/search?query={urllib.parse.quote(search_q)}&per_page={max(6, max_items)}"
+            px_data = json.loads(
+                _fetch_text(
+                    px_url,
+                    timeout=4.5,
+                    headers={"Authorization": pexels_key, "User-Agent": "LexiVault/1.0"},
+                )
+            )
+            for idx, photo in enumerate(px_data.get("photos") or []):
+                src = (photo.get("src") or {}).get("medium") or ""
+                if isinstance(src, str) and src.startswith("https://"):
+                    add_cand(20 - min(idx, 5), src, str(photo.get("alt") or search_q), "Pexels")
+        except Exception:
+            pass
+
+    # 1. Filtered Wikipedia REST summary (only for concrete nouns / non-override lookups)
+    pos_clean = str(pos or "").strip().lower().rstrip(".")
+    if not query_override and pos_clean not in NON_NOUN_POS_SET:
+        try:
+            w_url = f"https://en.wikipedia.org/api/rest_v1/page/summary/{urllib.parse.quote(clean)}"
+            w_data = json.loads(
+                _fetch_text(w_url, timeout=4.5, headers={"User-Agent": "LexiVault/1.0"})
+            )
+            if is_relevant_wikipedia_summary(w_data, clean, pos):
+                thumb = str((w_data.get("thumbnail") or {}).get("source") or "")
+                add_cand(12, thumb, str(w_data.get("title") or search_q), "Wikipedia")
+        except Exception:
+            pass
+
+    # 2. Openverse (photographs & illustrations, ranked by title/tag relevance)
+    try:
+        ov_url = (
+            f"https://api.openverse.org/v1/images/?q={urllib.parse.quote(search_q)}"
+            "&category=photograph,illustration&mature=false&page_size=12"
+        )
+        ov_data = json.loads(
+            _fetch_text(ov_url, timeout=4.5, headers={"User-Agent": "LexiVault/1.0"})
+        )
+        for item in ov_data.get("results") or []:
+            scored = score_openverse_item(item, tokens)
+            if scored:
+                score, url = scored
+                add_cand(score, url, str(item.get("title") or search_q), "Openverse")
+    except Exception:
+        pass
+
+    # 3. Wikimedia Commons bitmap fallback
+    if len(candidates) < max_items:
+        try:
+            wm_query = f"{search_q} filetype:bitmap"
+            wm_url = (
+                "https://commons.wikimedia.org/w/api.php?action=query&generator=search"
+                f"&gsrnamespace=6&gsrsearch={urllib.parse.quote(wm_query)}"
+                "&gsrlimit=8&prop=imageinfo&iiprop=url|size|mime&iiurlwidth=640&format=json"
+            )
+            wm_data = json.loads(
+                _fetch_text(wm_url, timeout=4.5, headers={"User-Agent": "LexiVault/1.0"})
+            )
+            pages = (wm_data.get("query") or {}).get("pages") or {}
+            for page in pages.values():
+                info_list = page.get("imageinfo") or []
+                if not info_list:
+                    continue
+                info = info_list[0]
+                mime = str(info.get("mime") or "").lower()
+                if mime not in ("image/jpeg", "image/png", "image/webp"):
+                    continue
+                cand_url = str(info.get("thumburl") or info.get("url") or "").strip()
+                raw_title = str(page.get("title") or "").replace("File:", "")
+                if not cand_url.startswith("https://"):
+                    continue
+                if IMAGE_NOISE_URL_RE.search(cand_url) or IMAGE_NOISE_URL_RE.search(raw_title):
+                    continue
+                low_title = raw_title.lower()
+                score = 9 if any(tok in low_title for tok in tokens) else 6
+                add_cand(score, cand_url, raw_title, "Wikimedia")
+        except Exception:
+            pass
+
+    candidates.sort(key=lambda pair: pair[0], reverse=True)
+    return [item for _, item in candidates[:max_items]]
+
+
 def lookup_word_enrichment(word: str) -> dict[str, Any]:
     clean = word.strip().lower()
     result: dict[str, Any] = {
@@ -492,28 +692,11 @@ def lookup_word_enrichment(word: str) -> dict[str, Any]:
     except Exception:
         pass
 
-    # 3. Image Lookup: Wikipedia REST summary -> Openverse fallback
-    try:
-        w_url = f"https://en.wikipedia.org/api/rest_v1/page/summary/{urllib.parse.quote(clean)}"
-        w_data = json.loads(_fetch_text(w_url, timeout=4.5, headers={"User-Agent": "LexiVault/1.0"}))
-        if isinstance(w_data, dict) and w_data.get("type") != "disambiguation":
-            thumb = (w_data.get("thumbnail") or {}).get("source")
-            if isinstance(thumb, str) and thumb.startswith("https://"):
-                result["imageUrl"] = thumb
-    except Exception:
-        pass
-
-    if not result["imageUrl"]:
-        try:
-            ov_url = f"https://api.openverse.org/v1/images/?q={urllib.parse.quote(clean)}&page_size=3"
-            ov_data = json.loads(_fetch_text(ov_url, timeout=4.5, headers={"User-Agent": "LexiVault/1.0"}))
-            for item in ov_data.get("results") or []:
-                cand = item.get("url") or item.get("thumbnail")
-                if isinstance(cand, str) and cand.startswith("https://"):
-                    result["imageUrl"] = cand
-                    break
-        except Exception:
-            pass
+    # 3. Smart ranked image lookup (Pexels optional -> filtered Wikipedia -> Openverse -> Wikimedia)
+    candidates = search_image_candidates(clean, pos=result["pos"], limit=1)
+    if candidates:
+        result["imageUrl"] = candidates[0]["url"]
+    result["imageVersion"] = 2
 
     return result
 
@@ -526,6 +709,7 @@ class VaultDatabase:
         self.db_path = Path(db_path)
         self.db_path.parent.mkdir(parents=True, exist_ok=True)
         self._lock = threading.Lock()
+        self._backup_lock = threading.Lock()
         self._backup_timer: threading.Timer | None = None
         self._backup_token = (
             os.environ.get("LEXIVAULT_BACKUP_GIST_TOKEN", "").strip()
@@ -737,15 +921,25 @@ class VaultDatabase:
         except Exception:
             pass
 
+    def _ensure_restored_if_empty(self) -> None:
+        if not self._backup_token:
+            return
+        with self._connect() as conn:
+            row = conn.execute("SELECT COUNT(*) AS c FROM accounts").fetchone()
+            if row and int(row["c"]) > 0:
+                return
+        self._restore_from_gist_if_empty()
+
     def _schedule_cloud_backup(self) -> None:
         if not self._backup_token:
             return
-        if self._backup_timer is not None:
-            self._backup_timer.cancel()
-        timer = threading.Timer(2.0, self._push_backup_to_gist)
-        timer.daemon = True
-        self._backup_timer = timer
-        timer.start()
+        with self._backup_lock:
+            if self._backup_timer is not None:
+                self._backup_timer.cancel()
+            timer = threading.Timer(2.0, self._push_backup_to_gist)
+            timer.daemon = True
+            self._backup_timer = timer
+            timer.start()
 
     @staticmethod
     def _hash_pin(pin: str, salt: bytes) -> str:
@@ -791,6 +985,7 @@ class VaultDatabase:
         self, username: str, pin: str, client_snapshot: dict[str, Any] | None = None
     ) -> dict[str, Any]:
         uname, pin_str = self._validate_credentials(username, pin)
+        self._ensure_restored_if_empty()
         ts = now_ms()
         with self._lock, self._connect() as conn:
             row = conn.execute(
@@ -819,6 +1014,12 @@ class VaultDatabase:
         if not tok:
             raise PermissionError("Thiếu token xác thực.")
         ts = now_ms()
+        with self._connect() as conn:
+            found = conn.execute(
+                "SELECT 1 FROM accounts WHERE token = ?", (tok,)
+            ).fetchone()
+        if found is None:
+            self._ensure_restored_if_empty()
         with self._lock, self._connect() as conn:
             row = conn.execute(
                 "SELECT username, snapshot_json FROM accounts WHERE token = ?", (tok,)
@@ -963,6 +1164,22 @@ def make_handler(db: VaultDatabase, static_dir: Path, port: int):
             if parsed.path == "/api/audio-proxy":
                 self._handle_audio_proxy(parsed.query)
                 return
+            if parsed.path == "/api/search-images":
+                params = urllib.parse.parse_qs(parsed.query)
+                word = (params.get("word") or [""])[0].strip()
+                pos = (params.get("pos") or [""])[0].strip()
+                q = (params.get("q") or [""])[0].strip()
+                raw_limit = (params.get("limit") or ["6"])[0]
+                try:
+                    limit = max(1, min(12, int(raw_limit)))
+                except ValueError:
+                    limit = 6
+                if not word and not q:
+                    self._send_json({"ok": False, "error": "Thiếu từ khóa tìm ảnh."}, 400)
+                    return
+                images = search_image_candidates(word, pos=pos, query_override=q, limit=limit)
+                self._send_json({"ok": True, "images": images}, 200)
+                return
             # Avoid serving missing /favicon.ico with noisy 404 HTML
             if parsed.path == "/favicon.ico" and not (static_root / "favicon.ico").exists():
                 self.send_response(204)
@@ -1028,7 +1245,7 @@ def make_handler(db: VaultDatabase, static_dir: Path, port: int):
             missing: list[str] = []
             for word in words:
                 cached = db.get_cached_word(word)
-                if cached is not None and "definitionEn" in cached:
+                if cached is not None and "definitionEn" in cached and cached.get("imageVersion") == 2:
                     results[word] = cached
                 else:
                     missing.append(word)

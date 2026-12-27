@@ -149,6 +149,90 @@ export function guessColumnMapping(rows) {
   return { hasHeader, wordCol, meaningCol, posCol, exampleCol };
 }
 
+const NON_NOUN_POS = new Set([
+  "v", "verb", "adj", "adjective", "adv", "adverb", "prep", "preposition",
+  "conj", "conjunction", "pron", "pronoun", "interj", "interjection", "det", "determiner", "aux",
+]);
+const WIKI_NOISE_RE = /\b(film|movie|song|album|single|band|singer|rapper|actor|actress|politician|footballer|player|cricketer|novel|book|television|tv series|video game|episode|manga|anime|municipality|commune|county|district|village|township|surname|given name|company|corporation|brand|record label|magazine|newspaper|podcast|software|cryptocurrency)\b/i;
+const IMG_NOISE_URL_RE = /(\.svg(\?|$)|\.tif|\.pdf|flag_of_|coat_of_arms|locator_map|blank_map|signature|logo|emblem|icon_)/i;
+
+async function fallbackBrowserImageSearch(query, pos = "", limit = 6) {
+  const results = [];
+  const seen = new Set();
+  const add = (url, title, source) => {
+    if (!url || !url.startsWith("https://") || seen.has(url) || IMG_NOISE_URL_RE.test(url)) return;
+    seen.add(url);
+    results.push({ url, title: String(title || query).slice(0, 120), source });
+  };
+
+  try {
+    const ov = await fetch(
+      `https://api.openverse.org/v1/images/?q=${encodeURIComponent(query)}&category=photograph,illustration&mature=false&page_size=10`
+    );
+    if (ov.ok) {
+      const d = await ov.json();
+      for (const x of d.results || []) {
+        const cand = x.url || "";
+        if (cand) add(cand, x.title || query, "Openverse");
+        if (results.length >= limit) break;
+      }
+    }
+  } catch {
+    // Ignore.
+  }
+
+  if (results.length < limit) {
+    try {
+      const wm = await fetch(
+        `https://commons.wikimedia.org/w/api.php?action=query&generator=search&gsrnamespace=6&gsrsearch=${encodeURIComponent(query + " filetype:bitmap")}&gsrlimit=8&prop=imageinfo&iiprop=url|size|mime&iiurlwidth=640&origin=*&format=json`
+      );
+      if (wm.ok) {
+        const d = await wm.json();
+        const pages = Object.values(d?.query?.pages || {});
+        for (const page of pages) {
+          const info = (page.imageinfo || [])[0];
+          if (!info) continue;
+          const mime = String(info.mime || "").toLowerCase();
+          if (!["image/jpeg", "image/png", "image/webp"].includes(mime)) continue;
+          const title = String(page.title || "").replace(/^File:/i, "");
+          if (IMG_NOISE_URL_RE.test(title)) continue;
+          add(info.thumburl || info.url || "", title, "Wikimedia");
+          if (results.length >= limit) break;
+        }
+      }
+    } catch {
+      // Ignore.
+    }
+  }
+
+  return results.slice(0, limit);
+}
+
+export async function searchWordImages(word, pos = "", customQuery = "", limit = 6) {
+  const q = String(customQuery || "").trim();
+  const w = String(word || "").trim();
+  const query = q || w;
+  if (!query) return [];
+  try {
+    const params = new URLSearchParams({
+      word: w,
+      pos: String(pos || "").trim(),
+      q,
+      limit: String(limit),
+    });
+    const resp = await fetch(`/api/search-images?${params.toString()}`);
+    if (resp.ok) {
+      const data = await resp.json();
+      if (data.ok && Array.isArray(data.images)) {
+        return data.images;
+      }
+    }
+  } catch {
+    // Fall back to direct browser image APIs when backend is unavailable.
+  }
+  return fallbackBrowserImageSearch(query, pos, limit);
+}
+
 async function fallbackBrowserEnrich(word) {
   const result = {
     ipa: "",
@@ -215,31 +299,46 @@ async function fallbackBrowserEnrich(word) {
     // Ignore fallback error.
   }
 
-  try {
-    const w = await fetch(`https://en.wikipedia.org/api/rest_v1/page/summary/${encodeURIComponent(word)}`);
-    if (w.ok) {
-      const d = await w.json();
-      if (d?.type !== "disambiguation" && d?.thumbnail?.source?.startsWith("https://")) {
-        result.imageUrl = d.thumbnail.source;
-      }
-    }
-  } catch {
-    // Ignore.
-  }
-
-  if (!result.imageUrl) {
+  const posClean = String(result.pos || "").trim().toLowerCase().replace(/\.$/, "");
+  if (!NON_NOUN_POS.has(posClean)) {
     try {
-      const ov = await fetch(`https://api.openverse.org/v1/images/?q=${encodeURIComponent(word)}&page_size=2`);
-      if (ov.ok) {
-        const d = await ov.json();
-        const hit = (d.results || []).find((x) => (x.url || x.thumbnail || "").startsWith("https://"));
-        if (hit) result.imageUrl = hit.url || hit.thumbnail;
+      const w = await fetch(`https://en.wikipedia.org/api/rest_v1/page/summary/${encodeURIComponent(word)}`);
+      if (w.ok) {
+        const d = await w.json();
+        const thumb = d?.thumbnail?.source || "";
+        const desc = `${d?.description || ""} ${String(d?.extract || "").slice(0, 220)}`;
+        if (
+          d?.type !== "disambiguation" &&
+          thumb.startsWith("https://") &&
+          !IMG_NOISE_URL_RE.test(thumb) &&
+          !WIKI_NOISE_RE.test(desc)
+        ) {
+          result.imageUrl = thumb;
+        }
       }
     } catch {
       // Ignore.
     }
   }
 
+  if (!result.imageUrl) {
+    try {
+      const ov = await fetch(
+        `https://api.openverse.org/v1/images/?q=${encodeURIComponent(word)}&category=photograph,illustration&mature=false&page_size=6`
+      );
+      if (ov.ok) {
+        const d = await ov.json();
+        const hit = (d.results || []).find(
+          (x) => (x.url || "").startsWith("https://") && !IMG_NOISE_URL_RE.test(x.url)
+        );
+        if (hit) result.imageUrl = hit.url;
+      }
+    } catch {
+      // Ignore.
+    }
+  }
+
+  result.imageVersion = 2;
   return result;
 }
 

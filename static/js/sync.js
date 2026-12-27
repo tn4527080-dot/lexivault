@@ -48,6 +48,76 @@ function normalizeServerBase(serverUrl) {
 let statusListeners = [];
 let syncTimer = null;
 let inFlight = false;
+let pendingSync = false;
+
+export async function fetchWithTimeout(url, options = {}, timeoutMs = 22000) {
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), timeoutMs);
+  try {
+    return await fetch(url, { ...options, signal: controller.signal });
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
+export async function parseJsonSafely(resp) {
+  const text = await resp.text();
+  let data = null;
+  if (text) {
+    try {
+      data = JSON.parse(text);
+    } catch {
+      const err = new Error("Máy chủ đang khởi động lại, đang thử kết nối lại...");
+      err.retryable = true;
+      throw err;
+    }
+  }
+  if (resp.status === 401) {
+    const err = new Error(
+      "Phiên đồng bộ đã hết hạn — hãy đăng nhập lại trong mục Đồng bộ."
+    );
+    err.authError = true;
+    err.retryable = false;
+    throw err;
+  }
+  if (resp.status >= 500 || resp.status === 408 || resp.status === 429) {
+    const err = new Error(
+      data?.error || "Máy chủ tạm thời bận hoặc đang thức dậy, đang thử lại..."
+    );
+    err.retryable = true;
+    throw err;
+  }
+  if (!resp.ok || (data && data.ok === false)) {
+    const err = new Error(data?.error || "Đồng bộ máy chủ thất bại.");
+    err.retryable = false;
+    throw err;
+  }
+  return data || {};
+}
+
+export async function runWithRetry(fn, retryDelays = [2000, 5000], onRetry = null) {
+  const maxAttempts = retryDelays.length + 1;
+  let lastErr = null;
+  for (let attempt = 0; attempt < maxAttempts; attempt++) {
+    if (attempt > 0) {
+      if (onRetry) onRetry(attempt + 1, maxAttempts, lastErr);
+      const delay = retryDelays[attempt - 1];
+      if (delay > 0) await new Promise((r) => setTimeout(r, delay));
+    }
+    try {
+      return await fn(attempt);
+    } catch (err) {
+      lastErr = err;
+      const shouldRetry =
+        !err?.authError &&
+        (err?.retryable === true || err?.name === "AbortError" || err instanceof TypeError);
+      if (!shouldRetry || attempt === maxAttempts - 1) {
+        throw err;
+      }
+    }
+  }
+  throw lastErr;
+}
 
 export function onSyncStatus(listener) {
   statusListeners.push(listener);
@@ -80,15 +150,12 @@ export async function fetchServerHealth() {
 
 export async function registerAccount(username, pin, serverUrl = "") {
   const base = normalizeServerBase(serverUrl);
-  const resp = await fetch(`${base}/api/auth/register`, {
+  const resp = await fetchWithTimeout(`${base}/api/auth/register`, {
     method: "POST",
     headers: { "Content-Type": "application/json" },
     body: JSON.stringify({ username, pin, clientSnapshot: getSnapshot() }),
   });
-  const data = await resp.json();
-  if (!resp.ok || !data.ok) {
-    throw new Error(data.error || "Không tạo được tài khoản đồng bộ.");
-  }
+  const data = await parseJsonSafely(resp);
   saveSyncConfig({
     serverUrl: base,
     username: data.username,
@@ -102,15 +169,12 @@ export async function registerAccount(username, pin, serverUrl = "") {
 
 export async function loginAccount(username, pin, serverUrl = "") {
   const base = normalizeServerBase(serverUrl);
-  const resp = await fetch(`${base}/api/auth/login`, {
+  const resp = await fetchWithTimeout(`${base}/api/auth/login`, {
     method: "POST",
     headers: { "Content-Type": "application/json" },
     body: JSON.stringify({ username, pin, clientSnapshot: getSnapshot() }),
   });
-  const data = await resp.json();
-  if (!resp.ok || !data.ok) {
-    throw new Error(data.error || "Đăng nhập không thành công.");
-  }
+  const data = await parseJsonSafely(resp);
   saveSyncConfig({
     serverUrl: base,
     username: data.username,
@@ -129,7 +193,7 @@ export function logoutAccount() {
 
 async function syncWithServer(cfg) {
   const base = normalizeServerBase(cfg.serverUrl);
-  const resp = await fetch(`${base}/api/sync`, {
+  const resp = await fetchWithTimeout(`${base}/api/sync`, {
     method: "POST",
     headers: {
       "Content-Type": "application/json",
@@ -137,10 +201,7 @@ async function syncWithServer(cfg) {
     },
     body: JSON.stringify({ snapshot: getSnapshot() }),
   });
-  const data = await resp.json();
-  if (!resp.ok || !data.ok) {
-    throw new Error(data.error || "Đồng bộ máy chủ thất bại.");
-  }
+  const data = await parseJsonSafely(resp);
   await applyRemoteSnapshot(data.snapshot);
   const ts = data.syncedAt || Date.now();
   saveSyncConfig({ lastSyncedAt: ts });
@@ -217,7 +278,7 @@ async function syncWithGist(cfg) {
   return { gistId, ts };
 }
 
-export async function syncNow() {
+export async function syncNow(options = {}) {
   const cfg = loadSyncConfig();
   const hasServer = Boolean(cfg.token);
   const hasGist = Boolean(cfg.githubToken);
@@ -226,25 +287,53 @@ export async function syncNow() {
     emitStatus("local", "Đã lưu trên máy");
     return { ok: false, reason: "not_configured" };
   }
-  if (inFlight) return { ok: false, reason: "busy" };
+  if (typeof navigator !== "undefined" && navigator.onLine === false) {
+    emitStatus("local", "Ngoại tuyến • Đã lưu trên máy");
+    return { ok: false, reason: "offline" };
+  }
+  if (inFlight) {
+    pendingSync = true;
+    return { ok: false, reason: "queued" };
+  }
 
   inFlight = true;
+  let hadAuthError = false;
+  const retryDelays = Array.isArray(options.retryDelays) ? options.retryDelays : [2000, 5000];
   emitStatus("syncing", "Đang đồng bộ...");
   try {
-    let ts = Date.now();
-    if (hasServer) ts = await syncWithServer(cfg);
-    if (hasGist) {
-      const res = await syncWithGist(cfg);
-      ts = res.ts;
-    }
+    const ts = await runWithRetry(
+      async () => {
+        let latestTs = Date.now();
+        if (hasServer) latestTs = await syncWithServer(cfg);
+        if (hasGist) {
+          const res = await syncWithGist(cfg);
+          latestTs = res.ts;
+        }
+        return latestTs;
+      },
+      retryDelays,
+      (attempt, total) => {
+        emitStatus("syncing", `Đang kết nối lại (${attempt}/${total})...`);
+      }
+    );
     const clock = new Date(ts).toLocaleTimeString("vi-VN", { hour: "2-digit", minute: "2-digit" });
     emitStatus("synced", `Đã đồng bộ • ${clock}`);
     return { ok: true, syncedAt: ts };
   } catch (err) {
-    emitStatus("error", err.message || "Lỗi đồng bộ");
-    return { ok: false, error: err.message };
+    if (err?.authError) {
+      hadAuthError = true;
+      pendingSync = false;
+    }
+    emitStatus("error", err?.message || "Lỗi đồng bộ");
+    return { ok: false, error: err?.message, authError: Boolean(err?.authError) };
   } finally {
     inFlight = false;
+    if (pendingSync && !hadAuthError) {
+      pendingSync = false;
+      setTimeout(() => {
+        syncNow();
+      }, 350);
+    }
   }
 }
 

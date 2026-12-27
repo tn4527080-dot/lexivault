@@ -23,6 +23,7 @@ import { mergeSnapshots } from "./storage.js";
 import { DEFAULT_KEYBINDINGS, rebindAction } from "./keybindings.js";
 import { scorePronunciation } from "./speech.js";
 import { computeAnalytics } from "./stats.js";
+import { runWithRetry } from "./sync.js";
 
 function assert(cond, message) {
   if (!cond) throw new Error(message);
@@ -214,6 +215,52 @@ export async function runLexiVaultSelfTests() {
       now
     );
     assert(analytics.forecast30.length === 30 && analytics.difficultCards.length === 1, "Analytics check failed");
+  });
+
+  // Async sync retry & deck rename LWW verification
+  try {
+    let attempts = 0;
+    const val = await runWithRetry(
+      async () => {
+        attempts += 1;
+        if (attempts < 3) {
+          const e = new Error("503 waking up");
+          e.retryable = true;
+          throw e;
+        }
+        return "recovered";
+      },
+      [0, 0]
+    );
+    assert(val === "recovered" && attempts === 3, `Expected retry recovery after 3 attempts, got ${val}/${attempts}`);
+
+    let authAttempts = 0;
+    let caughtAuth = false;
+    try {
+      await runWithRetry(
+        async () => {
+          authAttempts += 1;
+          const e = new Error("401 expired");
+          e.authError = true;
+          throw e;
+        },
+        [0, 0]
+      );
+    } catch (e) {
+      caughtAuth = Boolean(e.authError);
+    }
+    assert(caughtAuth && authAttempts === 1, `Auth error must not retry, attempts=${authAttempts}`);
+    results.push({ name: "Sync runWithRetry retries transient failures and stops on 401 authError", passed: true });
+  } catch (err) {
+    results.push({ name: "Sync runWithRetry retries transient failures and stops on 401 authError", passed: false, error: err.message });
+  }
+
+  run("Deck rename LWW preserves newer name and description in mergeSnapshots", () => {
+    const merged = mergeSnapshots(
+      { decks: [{ id: "d_ren", name: "Old Name", description: "old", updatedAt: 10, deletedAt: null }] },
+      { decks: [{ id: "d_ren", name: "Renamed Deck", description: "new", updatedAt: 25, deletedAt: null }] }
+    );
+    assert(merged.decks[0].name === "Renamed Deck" && merged.decks[0].description === "new", "Expected renamed deck to win LWW");
   });
 
   const allPassed = results.every((r) => r.passed);

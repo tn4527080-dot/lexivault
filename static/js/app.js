@@ -44,6 +44,7 @@ import {
   toggleSuspendCard,
   uid,
   unburyDeckCards,
+  updateDeck,
   updateSettings,
 } from "./storage.js";
 import {
@@ -62,6 +63,7 @@ import {
   parseImportFile,
   parseRawTextToRows,
   SAMPLE_CSV_CONTENT,
+  searchWordImages,
 } from "./importer.js";
 import {
   fetchServerHealth,
@@ -130,6 +132,7 @@ let activeView = "decks";
 let studySession = null;
 let captureBindingAction = null;
 let importRows = [];
+let pendingImportTargetDeckId = "";
 let arcade = null;
 
 function getFsrsOpts(applyFuzz = false) {
@@ -377,6 +380,8 @@ function renderDashboard() {
           <div class="deck-footer-actions">
             <div class="row-inline" style="gap:10px">
               <button type="button" class="link-btn" data-manage-deck="${escapeHtml(deck.id)}">${icon("bookOpen", 14)} Quản lý / Sửa từ</button>
+              <button type="button" class="link-btn" data-import-deck="${escapeHtml(deck.id)}" title="Nhập thêm từ bằng file vào bộ này">${icon("upload", 13)} Nhập file</button>
+              <button type="button" class="link-btn" data-rename-deck="${escapeHtml(deck.id)}" title="Đổi tên bộ thẻ">${icon("penLine", 13)} Đổi tên</button>
               ${p.buriedCount > 0 ? `<button type="button" class="link-btn" data-unbury-deck="${escapeHtml(deck.id)}">${icon("refresh", 13)} Bỏ hoãn (${p.buriedCount})</button>` : ""}
             </div>
             <button type="button" class="link-btn is-danger" data-delete-deck="${escapeHtml(deck.id)}">${icon("trash", 14)} Xóa bộ</button>
@@ -403,6 +408,12 @@ function renderDashboard() {
   });
   grid.querySelectorAll("[data-manage-deck]").forEach((btn) => {
     btn.addEventListener("click", () => openManageDeckModal(btn.dataset.manageDeck));
+  });
+  grid.querySelectorAll("[data-import-deck]").forEach((btn) => {
+    btn.addEventListener("click", () => openImportForDeck(btn.dataset.importDeck));
+  });
+  grid.querySelectorAll("[data-rename-deck]").forEach((btn) => {
+    btn.addEventListener("click", () => openRenameDeckModal(btn.dataset.renameDeck, false));
   });
   grid.querySelectorAll("[data-unbury-deck]").forEach((btn) => {
     btn.addEventListener("click", () => {
@@ -970,6 +981,9 @@ function renderStudyView() {
               <span class="source-badge" style="font-family:var(--font-display);font-size:15px;color:var(--ink)">${escapeHtml(card.word)}</span>
               ${card.ipa ? `<span class="ipa" style="font-size:13px">${escapeHtml(card.ipa)}</span>` : ""}
               ${card.pos ? `<span class="pos-badge">${escapeHtml(card.pos)}</span>` : ""}
+              <button type="button" class="link-btn" id="flashcardPickImageBtn" title="Chọn lại hình ảnh phù hợp cho từ này" style="font-size:12px">
+                ${icon("image", 13)} ${card.imageUrl ? "Đổi ảnh" : "Thêm ảnh"}
+              </button>
             </div>
             ${card.imageUrl ? `<div class="card-image-wrap"><img src="${escapeHtml(card.imageUrl)}" alt="${escapeHtml(card.word)}" referrerpolicy="no-referrer" onerror="this.parentElement.remove()" /></div>` : ""}
             <p class="meaning-vi">${escapeHtml(card.meaning)}</p>
@@ -1006,6 +1020,16 @@ function renderStudyView() {
       toggleFlip();
     });
     container.querySelector("#flipCardBtn")?.addEventListener("click", toggleFlip);
+    container.querySelector("#flashcardPickImageBtn")?.addEventListener("click", (e) => {
+      e.stopPropagation();
+      openImagePickerModal(card.id, (updatedCard) => {
+        if (studySession && studySession.queue[0]?.id === updatedCard.id) {
+          studySession.queue[0] = updatedCard;
+          renderStudyView();
+        }
+        closeModal();
+      });
+    });
     bindAudioAndMicButtons(container, card, ["Front", "Back"]);
     container.querySelectorAll("[data-rating]").forEach((btn) => {
       btn.addEventListener("click", () => rateCurrentCard(Number(btn.dataset.rating)));
@@ -1510,12 +1534,66 @@ function undoLastReview() {
 }
 
 /* ==================== IMPORT VOCABULARY ==================== */
+function renderImportTargetBanner() {
+  const banner = document.getElementById("importTargetBanner");
+  if (!banner) return;
+  const targetDeck = pendingImportTargetDeckId ? getDeckById(pendingImportTargetDeckId) : null;
+  if (!targetDeck) {
+    banner.hidden = true;
+    banner.innerHTML = "";
+    return;
+  }
+  banner.hidden = false;
+  banner.innerHTML = `
+    <span class="row-inline" style="gap:7px">
+      ${icon("layers", 15)}
+      <span>Đang nhập thêm từ vào bộ: <strong>${escapeHtml(targetDeck.name)}</strong></span>
+    </span>
+    <button type="button" class="btn btn-sm" id="clearImportTargetBtn">Chuyển sang tạo bộ mới</button>
+  `;
+  banner.querySelector("#clearImportTargetBtn")?.addEventListener("click", () => {
+    pendingImportTargetDeckId = "";
+    const select = document.getElementById("importExistingDeck");
+    if (select) select.value = "";
+    const nameInput = document.getElementById("importDeckName");
+    if (nameInput) nameInput.disabled = false;
+    renderImportTargetBanner();
+  });
+}
+
+function openImportForDeck(deckId) {
+  const deck = getDeckById(deckId);
+  if (!deck) return;
+  pendingImportTargetDeckId = deck.id;
+  closeModal();
+  switchView("import");
+  refreshImportDeckDropdown();
+  renderImportTargetBanner();
+}
+
+function syncImportDeckNameState() {
+  const select = document.getElementById("importExistingDeck");
+  const nameInput = document.getElementById("importDeckName");
+  if (!select || !nameInput) return;
+  nameInput.disabled = Boolean(select.value);
+}
+
 function refreshImportDeckDropdown() {
   const select = document.getElementById("importExistingDeck");
   const decks = getDecks();
+  const validPending = pendingImportTargetDeckId && getDeckById(pendingImportTargetDeckId)
+    ? pendingImportTargetDeckId
+    : "";
   select.innerHTML =
     `<option value="">— Tạo bộ từ mới theo tên bên trái —</option>` +
     decks.map((d) => `<option value="${escapeHtml(d.id)}">${escapeHtml(d.name)}</option>`).join("");
+  if (validPending) {
+    select.value = validPending;
+  } else {
+    pendingImportTargetDeckId = "";
+  }
+  renderImportTargetBanner();
+  syncImportDeckNameState();
 }
 
 function populateMappingUI(rows, sourceLabel) {
@@ -1596,11 +1674,12 @@ async function runImport() {
   const pCol = Number(document.getElementById("colPosSelect").value);
   const eCol = Number(document.getElementById("colExampleSelect").value);
   const enrich = document.getElementById("importEnrichToggle").checked;
-  const existingDeckId = document.getElementById("importExistingDeck").value;
+  const skipDuplicates = document.getElementById("importSkipDuplicates")?.checked !== false;
+  const existingDeckId = document.getElementById("importExistingDeck").value || pendingImportTargetDeckId;
   const newDeckName = document.getElementById("importDeckName").value.trim();
 
   const source = hasHeader ? importRows.slice(1) : importRows;
-  const items = source
+  const rawItems = source
     .map((r) => ({
       word: (r[wCol] || "").trim(),
       meaning: (r[mCol] || "").trim(),
@@ -1609,9 +1688,32 @@ async function runImport() {
     }))
     .filter((item) => item.word && item.meaning);
 
-  if (!items.length) {
+  if (!rawItems.length) {
     showToast("Không tìm thấy dòng hợp lệ nào có đủ từ tiếng Anh và nghĩa tiếng Việt.", "error");
     return;
+  }
+
+  let items = rawItems;
+  let skippedCount = 0;
+  if (existingDeckId && skipDuplicates) {
+    const existingSet = new Set(
+      getCards(existingDeckId).map((c) => c.word.trim().toLowerCase())
+    );
+    const seenInFile = new Set();
+    items = [];
+    for (const item of rawItems) {
+      const key = item.word.trim().toLowerCase();
+      if (existingSet.has(key) || seenInFile.has(key)) {
+        skippedCount += 1;
+        continue;
+      }
+      seenInFile.add(key);
+      items.push(item);
+    }
+    if (!items.length) {
+      showToast(`Tất cả ${skippedCount} từ trong file đã có sẵn trong bộ này.`, "info");
+      return;
+    }
   }
 
   const runBtn = document.getElementById("runImportBtn");
@@ -1674,12 +1776,16 @@ async function runImport() {
   runBtn.disabled = false;
   progWrap.hidden = true;
   importRows = [];
+  pendingImportTargetDeckId = "";
+  renderImportTargetBanner();
   document.getElementById("importMappingSection").hidden = true;
   document.getElementById("importPasteArea").value = "";
   document.getElementById("importDeckName").value = "";
+  document.getElementById("importDeckName").disabled = false;
   document.getElementById("importSourceLabel").textContent = "";
 
-  showToast(`Đã nhập ${added.length} từ (${withAudio} có âm thanh Oxford, ${withDef} có định nghĩa Anh–Anh).`, "success");
+  const skipMsg = skippedCount > 0 ? `, bỏ qua ${skippedCount} từ trùng` : "";
+  showToast(`Đã nhập ${added.length} từ (${withAudio} có âm thanh Oxford, ${withDef} có định nghĩa Anh–Anh${skipMsg}).`, "success");
   switchView("decks");
 }
 
@@ -1749,6 +1855,165 @@ function openCreateDeckModal() {
   });
 }
 
+function openRenameDeckModal(deckId, returnToManage = false) {
+  const deck = getDeckById(deckId);
+  if (!deck) return;
+  openModal(`
+    <div class="modal-head">
+      <h2>Đổi tên bộ từ</h2>
+      <button type="button" class="btn btn-sm" id="closeModalBtn">Đóng</button>
+    </div>
+    <form id="renameDeckForm" style="display:flex;flex-direction:column;gap:12px">
+      <div class="field">
+        <label for="renameDeckNameInput">Tên bộ từ mới</label>
+        <input id="renameDeckNameInput" class="input" required value="${escapeHtml(deck.name)}" placeholder="Nhập tên bộ từ..." />
+      </div>
+      <div class="field">
+        <label for="renameDeckDescInput">Mô tả (tùy chọn)</label>
+        <input id="renameDeckDescInput" class="input" value="${escapeHtml(deck.description || "")}" placeholder="Ghi chú ngắn về bộ từ..." />
+      </div>
+      <div class="row-inline" style="justify-content:flex-end">
+        <button type="button" class="btn" id="cancelRenameBtn">Hủy</button>
+        <button type="submit" class="btn btn-primary">Lưu tên mới</button>
+      </div>
+    </form>
+  `);
+  const dismiss = () => {
+    if (returnToManage) openManageDeckModal(deckId);
+    else closeModal();
+  };
+  document.getElementById("closeModalBtn").addEventListener("click", dismiss);
+  document.getElementById("cancelRenameBtn").addEventListener("click", dismiss);
+  const input = document.getElementById("renameDeckNameInput");
+  input?.focus();
+  input?.select();
+  document.getElementById("renameDeckForm").addEventListener("submit", (e) => {
+    e.preventDefault();
+    const newName = document.getElementById("renameDeckNameInput").value.trim();
+    const newDesc = document.getElementById("renameDeckDescInput").value.trim();
+    if (!newName) {
+      showToast("Tên bộ từ không được để trống.", "error");
+      return;
+    }
+    updateDeck(deckId, { name: newName, description: newDesc });
+    showToast(`Đã đổi tên bộ từ thành "${newName}".`, "success");
+    renderDashboard();
+    if (returnToManage) openManageDeckModal(deckId);
+    else closeModal();
+  });
+}
+
+function openImagePickerModal(cardId, onSaved = null) {
+  const card = getCards().find((c) => c.id === cardId);
+  if (!card) return;
+
+  openModal(`
+    <div class="modal-head">
+      <h2>Chọn ảnh cho "${escapeHtml(card.word)}"</h2>
+      <button type="button" class="btn btn-sm" id="closeModalBtn">Đóng</button>
+    </div>
+
+    <div class="img-current-row">
+      <div class="img-current-preview">
+        ${
+          card.imageUrl
+            ? `<img src="${escapeHtml(card.imageUrl)}" alt="${escapeHtml(card.word)}" referrerpolicy="no-referrer" />`
+            : `<span style="font-size:12px;color:var(--muted)">Chưa có ảnh</span>`
+        }
+      </div>
+      <div style="flex:1;min-width:160px;display:flex;flex-direction:column;gap:6px">
+        <div style="font-size:13.5px"><strong>Nghĩa:</strong> ${escapeHtml(card.meaning)}${card.pos ? ` <span class="pos-badge">${escapeHtml(card.pos)}</span>` : ""}</div>
+        <div class="row-inline">
+          ${card.imageUrl ? `<button type="button" class="btn btn-sm btn-danger" id="removeCardImageBtn">${icon("trash", 13)} Xóa ảnh hiện tại</button>` : ""}
+        </div>
+      </div>
+    </div>
+
+    <form id="imagePickerSearchForm" class="row-inline" style="margin:14px 0">
+      <input id="imagePickerQuery" class="input" style="flex:1" value="${escapeHtml(card.word)}" placeholder="Gõ từ khóa tiếng Anh để tìm ảnh chuẩn hơn (vd: red lantern)..." />
+      <button type="submit" class="btn btn-primary">${icon("image", 15)} Tìm ảnh</button>
+    </form>
+
+    <div id="imagePickerGrid" class="img-picker-grid">
+      <div class="img-picker-empty">Đang tìm ảnh gợi ý...</div>
+    </div>
+
+    <form id="imagePickerCustomForm" class="row-inline" style="margin-top:16px;padding-top:14px;border-top:1px solid var(--border)">
+      <input id="imagePickerCustomUrl" class="input" style="flex:1" placeholder="Hoặc dán link ảnh riêng (https://...)" />
+      <button type="submit" class="btn btn-sm">Dùng link này</button>
+    </form>
+  `);
+
+  const finishWithCard = (updated) => {
+    if (onSaved) onSaved(updated);
+    else closeModal();
+  };
+
+  document.getElementById("closeModalBtn").addEventListener("click", () => {
+    if (onSaved) onSaved(card);
+    else closeModal();
+  });
+
+  document.getElementById("removeCardImageBtn")?.addEventListener("click", () => {
+    const updated = saveCard({ ...card, imageUrl: "", updatedAt: Date.now() });
+    showToast(`Đã xóa ảnh của từ "${card.word}".`, "info");
+    finishWithCard(updated);
+  });
+
+  const runSearch = async (queryText) => {
+    const grid = document.getElementById("imagePickerGrid");
+    if (!grid) return;
+    grid.innerHTML = `<div class="img-picker-empty">Đang tìm ảnh cho "${escapeHtml(queryText)}"...</div>`;
+    const isDefaultQuery = queryText.trim().toLowerCase() === card.word.trim().toLowerCase();
+    const images = await searchWordImages(card.word, card.pos || "", isDefaultQuery ? "" : queryText, 6);
+    if (!document.getElementById("imagePickerGrid")) return;
+    if (!images.length) {
+      grid.innerHTML = `<div class="img-picker-empty">Không tìm thấy ảnh phù hợp. Hãy thử gõ từ khóa mô tả cụ thể hơn (ví dụ: <code>${escapeHtml(card.word)} photo</code>).</div>`;
+      return;
+    }
+    grid.innerHTML = images
+      .map(
+        (img, idx) => `
+          <button type="button" class="img-pick-tile" data-pick-img-idx="${idx}" title="${escapeHtml(img.title || card.word)}">
+            <img src="${escapeHtml(img.url)}" alt="${escapeHtml(img.title || card.word)}" referrerpolicy="no-referrer" loading="lazy" onerror="this.closest('.img-pick-tile')?.remove()" />
+            <span class="img-pick-source">${escapeHtml(img.source || "Web")}</span>
+          </button>
+        `
+      )
+      .join("");
+    grid.querySelectorAll("[data-pick-img-idx]").forEach((btn) => {
+      btn.addEventListener("click", () => {
+        const chosen = images[Number(btn.dataset.pickImgIdx)];
+        if (!chosen?.url) return;
+        const updated = saveCard({ ...card, imageUrl: chosen.url, updatedAt: Date.now() });
+        showToast(`Đã cập nhật ảnh cho "${card.word}".`, "success");
+        finishWithCard(updated);
+      });
+    });
+  };
+
+  document.getElementById("imagePickerSearchForm").addEventListener("submit", (e) => {
+    e.preventDefault();
+    const q = document.getElementById("imagePickerQuery").value.trim();
+    if (!q) return;
+    runSearch(q);
+  });
+
+  document.getElementById("imagePickerCustomForm").addEventListener("submit", (e) => {
+    e.preventDefault();
+    const url = document.getElementById("imagePickerCustomUrl").value.trim();
+    if (!/^https?:\/\//i.test(url)) {
+      showToast("Vui lòng nhập link ảnh bắt đầu bằng https:// hoặc http://.", "error");
+      return;
+    }
+    const updated = saveCard({ ...card, imageUrl: url, updatedAt: Date.now() });
+    showToast(`Đã cập nhật ảnh cho "${card.word}".`, "success");
+    finishWithCard(updated);
+  });
+
+  runSearch(card.word);
+}
+
 function openManageDeckModal(deckId) {
   const deck = getDeckById(deckId);
   if (!deck) return;
@@ -1756,10 +2021,18 @@ function openManageDeckModal(deckId) {
 
   openModal(`
     <div class="modal-head">
-      <h2>${escapeHtml(deck.name)}</h2>
+      <div class="row-inline" style="gap:8px;min-width:0">
+        <h2 style="word-break:break-word">${escapeHtml(deck.name)}</h2>
+        <button type="button" class="btn btn-sm" id="renameDeckFromManageBtn" title="Đổi tên bộ từ">
+          ${icon("penLine", 13)} Đổi tên
+        </button>
+      </div>
       <div class="row-inline">
+        <button type="button" class="btn btn-sm btn-primary" id="importIntoDeckBtn">
+          ${icon("upload", 14)} Nhập từ bằng file
+        </button>
         <button type="button" class="btn btn-sm btn-soft" id="enrichAllDeckBtn" ${!cards.length ? "disabled" : ""}>
-          ${icon("sparkles", 14)} Cập nhật định nghĩa &amp; âm thanh cả bộ
+          ${icon("sparkles", 14)} Cập nhật định nghĩa &amp; âm thanh
         </button>
         <button type="button" class="btn btn-sm" id="closeModalBtn">Đóng</button>
       </div>
@@ -1783,16 +2056,22 @@ function openManageDeckModal(deckId) {
                     (c) => `
               <tr>
                 <td>
-                  <strong>${escapeHtml(c.word)}</strong>
-                  ${isCardSuspended(c) ? `<span class="pos-badge" style="margin-left:6px">Đang ẩn</span>` : ""}
-                  ${!isCardSuspended(c) && isCardBuried(c) ? `<span class="source-badge" style="margin-left:6px">Hoãn hôm nay</span>` : ""}
-                  <div class="ipa" style="font-size:11.5px">${escapeHtml(c.ipa || "")}</div>
-                  ${c.synonyms?.length ? `<div style="font-size:11.5px;color:var(--muted)">≈ ${escapeHtml(c.synonyms.slice(0, 3).join(", "))}</div>` : ""}
+                  <div class="row-inline" style="gap:8px;flex-wrap:nowrap">
+                    ${c.imageUrl ? `<img class="manage-thumb" src="${escapeHtml(c.imageUrl)}" alt="" referrerpolicy="no-referrer" onerror="this.remove()" />` : ""}
+                    <div>
+                      <strong>${escapeHtml(c.word)}</strong>
+                      ${isCardSuspended(c) ? `<span class="pos-badge" style="margin-left:6px">Đang ẩn</span>` : ""}
+                      ${!isCardSuspended(c) && isCardBuried(c) ? `<span class="source-badge" style="margin-left:6px">Hoãn hôm nay</span>` : ""}
+                      <div class="ipa" style="font-size:11.5px">${escapeHtml(c.ipa || "")}</div>
+                      ${c.synonyms?.length ? `<div style="font-size:11.5px;color:var(--muted)">≈ ${escapeHtml(c.synonyms.slice(0, 3).join(", "))}</div>` : ""}
+                    </div>
+                  </div>
                 </td>
                 <td>${escapeHtml(c.meaning)}</td>
                 <td>
                   <div class="row-inline" style="gap:6px">
                     <button type="button" class="link-btn" data-test-audio="${escapeHtml(c.id)}">${icon("volume", 14)} ${c.audioUs || c.audioUk ? escapeHtml(c.audioSource || "Audio") : "TTS"}</button>
+                    <button type="button" class="link-btn" data-pick-image="${escapeHtml(c.id)}">${icon("image", 13)} ${c.imageUrl ? "Đổi ảnh" : "Chọn ảnh"}</button>
                     <button type="button" class="link-btn" data-refetch="${escapeHtml(c.id)}">${icon("refresh", 13)} Tìm lại</button>
                     <button type="button" class="link-btn" data-suspend-card="${escapeHtml(c.id)}">${icon(isCardSuspended(c) ? "eye" : "eyeOff", 13)} ${isCardSuspended(c) ? "Bỏ ẩn" : "Ẩn"}</button>
                   </div>
@@ -1811,6 +2090,12 @@ function openManageDeckModal(deckId) {
   document.getElementById("closeModalBtn").addEventListener("click", () => {
     closeModal();
     renderDashboard();
+  });
+  document.getElementById("renameDeckFromManageBtn")?.addEventListener("click", () => {
+    openRenameDeckModal(deckId, true);
+  });
+  document.getElementById("importIntoDeckBtn")?.addEventListener("click", () => {
+    openImportForDeck(deckId);
   });
 
   document.getElementById("enrichAllDeckBtn")?.addEventListener("click", async (e) => {
@@ -1870,6 +2155,14 @@ function openManageDeckModal(deckId) {
     btn.addEventListener("click", () => {
       const c = cards.find((x) => x.id === btn.dataset.testAudio);
       if (c) playWordAudio(c, getSettings().audioAccent || "us");
+    });
+  });
+  document.querySelectorAll("[data-pick-image]").forEach((btn) => {
+    btn.addEventListener("click", () => {
+      openImagePickerModal(btn.dataset.pickImage, () => {
+        openManageDeckModal(deckId);
+        renderDashboard();
+      });
     });
   });
   document.querySelectorAll("[data-refetch]").forEach((btn) => {
@@ -2496,7 +2789,15 @@ async function bootstrap() {
     dropzone.classList.remove("is-dragover");
     handleFile(e.dataTransfer.files?.[0]);
   });
-  fileInput.addEventListener("change", (e) => handleFile(e.target.files?.[0]));
+  fileInput.addEventListener("change", async (e) => {
+    await handleFile(e.target.files?.[0]);
+    fileInput.value = "";
+  });
+  document.getElementById("importExistingDeck").addEventListener("change", (e) => {
+    pendingImportTargetDeckId = e.target.value || "";
+    renderImportTargetBanner();
+    syncImportDeckNameState();
+  });
   document.getElementById("parsePasteBtn").addEventListener("click", () => {
     const raw = document.getElementById("importPasteArea").value;
     const rows = parseRawTextToRows(raw);
@@ -2549,6 +2850,16 @@ async function bootstrap() {
     if (activeView === "study") renderStudyView();
   });
 
+  window.addEventListener("online", () => {
+    const cfg = loadSyncConfig();
+    if (cfg.autoSync && (cfg.token || cfg.githubToken)) {
+      syncNow().then(() => {
+        applyTheme(getSettings().theme || "fjord");
+        if (activeView === "decks") renderDashboard();
+        if (activeView === "stats") renderStatsView();
+      });
+    }
+  });
   window.addEventListener("visibilitychange", () => {
     if (document.visibilityState === "visible") {
       const cfg = loadSyncConfig();
