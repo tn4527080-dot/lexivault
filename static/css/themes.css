@@ -63,6 +63,12 @@
   --chart-bar: #639cd1;
   --chart-bar-today: #1a5694;
   --chart-bar-hover: #144477;
+  --game-felt-top: #16314e;
+  --game-felt-bottom: #0c1d30;
+  --game-gold: #d8a23e;
+  --game-tile-top: #fffdf8;
+  --game-tile-bottom: #efe7d8;
+  --game-tile-edge: #c8ba9f;
 }
 
 [data-theme="forest"] {
@@ -130,6 +136,12 @@
   --chart-bar: #5ea983;
   --chart-bar-today: #1b6844;
   --chart-bar-hover: #145235;
+  --game-felt-top: #143a29;
+  --game-felt-bottom: #0a2016;
+  --game-gold: #d8a23e;
+  --game-tile-top: #fffdf8;
+  --game-tile-bottom: #efe7d8;
+  --game-tile-edge: #c8ba9f;
 }
 
 [data-theme="midnight"] {
@@ -194,6 +206,12 @@
   --chart-bar: #2a8cc4;
   --chart-bar-today: #38bdf8;
   --chart-bar-hover: #7dd3fc;
+  --game-felt-top: #112138;
+  --game-felt-bottom: #07101f;
+  --game-gold: #f0c874;
+  --game-tile-top: #2c384b;
+  --game-tile-bottom: #1d2737;
+  --game-tile-edge: #0d1522;
 }
 
 [data-theme="oxford"] {
@@ -261,6 +279,12 @@
   --chart-bar: #b9626f;
   --chart-bar-today: #8b2635;
   --chart-bar-hover: #6e1c28;
+  --game-felt-top: #3d1b23;
+  --game-felt-bottom: #210d13;
+  --game-gold: #d8a23e;
+  --game-tile-top: #fffdf8;
+  --game-tile-bottom: #efe7d8;
+  --game-tile-edge: #c8ba9f;
 }
 
 [data-theme="sakura"] {
@@ -325,6 +349,12 @@
   --chart-bar: #d4718f;
   --chart-bar-today: #b5375c;
   --chart-bar-hover: #962a4a;
+  --game-felt-top: #3d1f30;
+  --game-felt-bottom: #22101b;
+  --game-gold: #d8a23e;
+  --game-tile-top: #fffdf8;
+  --game-tile-bottom: #efe7d8;
+  --game-tile-edge: #c8ba9f;
 }
 
 [data-theme="obsidian"] {
@@ -388,4 +418,10 @@
   --chart-bar: #b97d2c;
   --chart-bar-today: #e89c36;
   --chart-bar-hover: #f3b159;
+  --game-felt-top: #24211c;
+  --game-felt-bottom: #131210;
+  --game-gold: #f0c874;
+  --game-tile-top: #323036;
+  --game-tile-bottom: #232228;
+  --game-tile-edge: #121116;
 }

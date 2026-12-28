@@ -64,13 +64,13 @@ import {
   setAudioVolume,
 } from "./audio.js";
 import {
+  getCanvasFrameStats,
   initAmbient3DScene,
   initInteractive3DTilt,
   refreshAmbientTheme,
   triggerBurst,
 } from "./scene3d.js";
 import {
-  applyGlassToSelector,
   applyLiquidGlass,
   destroyGlass,
   destroyGlassTree,
@@ -341,7 +341,6 @@ function switchView(view) {
     if (view === "arcade") renderArcadeMenu();
     requestAnimationFrame(() => {
       updateNavIndicator();
-      refreshAllGlass();
     });
   };
 
@@ -613,7 +612,10 @@ function renderDashboard() {
   });
 
   requestAnimationFrame(() => {
-    applyGlassToSelector(document.getElementById("viewDecks"), ".bento-tile, .deck-card", "card");
+    document
+      .getElementById("viewDecks")
+      ?.querySelectorAll(".bento-tile, .deck-card")
+      .forEach((el) => el.classList.add("lg-surface"));
   });
 }
 
@@ -1531,7 +1533,7 @@ function renderStudyView() {
     const toolbar = container.querySelector(".study-audio-toolbar");
     if (toolbar) applyLiquidGlass(toolbar, "toolbar");
     const typingCard = container.querySelector(".typing-card");
-    if (typingCard) applyLiquidGlass(typingCard, "card");
+    if (typingCard) typingCard.classList.add("lg-surface");
     if (enterAnimClass) {
       animateCardFollowThrough(container.querySelector("#activeCardWrapper"));
     }
@@ -2195,6 +2197,7 @@ async function runImport() {
 
 /* ==================== ARCADE ==================== */
 function renderArcadeMenu() {
+  if (arcade) arcade.destroy();
   const viewEl = document.getElementById("viewArcade");
   destroyGlassTree(viewEl);
   const select = document.getElementById("arcadeDeckSelect");
@@ -2214,7 +2217,10 @@ function renderArcadeMenu() {
   document.getElementById("arcadeMenu").hidden = false;
   document.getElementById("arcadeStage").hidden = true;
   requestAnimationFrame(() => {
-    applyGlassToSelector(document.getElementById("arcadeMenu"), ".game-tile", "card");
+    document
+      .getElementById("arcadeMenu")
+      ?.querySelectorAll(".game-tile")
+      .forEach((el) => el.classList.add("lg-surface"));
   });
 }
 
@@ -3213,17 +3219,18 @@ async function bootstrap() {
     updateNavIndicator();
     applyLiquidGlass(document.querySelector(".main-nav"), "nav");
     applyLiquidGlass(document.getElementById("navIndicator"), "lens");
-    applyLiquidGlass(document.getElementById("openSyncBtn"), "lens");
-    applyLiquidGlass(document.getElementById("themeToggleBtn"), "lens");
-    applyLiquidGlass(document.getElementById("openSettingsBtn"), "lens");
+    document.getElementById("openSyncBtn")?.classList.add("lg-surface");
+    document.getElementById("themeToggleBtn")?.classList.add("lg-surface");
+    document.getElementById("openSettingsBtn")?.classList.add("lg-surface");
   });
   let navResizeTimer = null;
   window.addEventListener("resize", () => {
+    updateNavIndicator();
     clearTimeout(navResizeTimer);
     navResizeTimer = setTimeout(() => {
       updateNavIndicator();
       refreshAllGlass();
-    }, 120);
+    }, 180);
   });
 
   document.getElementById("brandHomeBtn").addEventListener("click", () => {
@@ -3406,6 +3413,71 @@ async function bootstrap() {
     pre.style.fontSize = "12px";
     pre.style.overflowX = "auto";
     pre.textContent = JSON.stringify(report, null, 2);
+    document.querySelector(".app-main")?.prepend(pre);
+  }
+
+  if (new URLSearchParams(window.location.search).get("bench") === "1") {
+    const sampleFrames = (durationMs) =>
+      new Promise((resolve) => {
+        const deltas = [];
+        let last = 0;
+        const start = performance.now();
+        const tick = (now) => {
+          if (last > 0) deltas.push(now - last);
+          last = now;
+          if (now - start < durationMs) requestAnimationFrame(tick);
+          else resolve(deltas);
+        };
+        requestAnimationFrame(tick);
+      });
+
+    await new Promise((r) => setTimeout(r, 250));
+    const canvasBeforeIdle = getCanvasFrameStats().framesDrawn;
+    await sampleFrames(500);
+    const canvasAfterIdle = getCanvasFrameStats();
+    const idleCanvasFrames = canvasAfterIdle.framesDrawn - canvasBeforeIdle;
+
+    const deltas = [];
+    const collect = (arr) => deltas.push(...arr);
+    switchView("stats");
+    collect(await sampleFrames(420));
+    switchView("decks");
+    collect(await sampleFrames(420));
+    openSettingsModal("shortcuts");
+    collect(await sampleFrames(320));
+    closeModal();
+    collect(await sampleFrames(280));
+    const firstDeck = getDecks()[0];
+    if (firstDeck) {
+      startStudySession(firstDeck.id, "flashcard");
+      collect(await sampleFrames(260));
+      toggleFlip();
+      collect(await sampleFrames(620));
+      studySession = null;
+      switchView("decks");
+      collect(await sampleFrames(300));
+    }
+
+    const sorted = [...deltas].sort((a, b) => a - b);
+    const avg = deltas.length ? deltas.reduce((a, b) => a + b, 0) / deltas.length : 0;
+    const p95 = sorted.length ? sorted[Math.min(sorted.length - 1, Math.floor(sorted.length * 0.95))] : 0;
+    const max = sorted.length ? sorted[sorted.length - 1] : 0;
+    const benchReport = {
+      idleCanvasFrames,
+      idleCanvasSleeping: canvasAfterIdle.isSleeping,
+      activeSvgFilters: document.querySelectorAll('svg defs filter[id^="lg-filter-"]').length,
+      samples: deltas.length,
+      avgFrameMs: Number(avg.toFixed(2)),
+      p95FrameMs: Number(p95.toFixed(2)),
+      maxFrameMs: Number(max.toFixed(2)),
+    };
+    const pre = document.createElement("pre");
+    pre.id = "benchReport";
+    pre.className = "info-box";
+    pre.style.marginBottom = "18px";
+    pre.style.fontFamily = "var(--font-mono)";
+    pre.style.fontSize = "12px";
+    pre.textContent = JSON.stringify(benchReport, null, 2);
     document.querySelector(".app-main")?.prepend(pre);
   }
 }

@@ -163,14 +163,14 @@ export function animateDialogOpen(backdropEl, cardEl) {
       .getPropertyValue("--modal-backdrop-bg")
       .trim() || "rgba(12, 18, 28, 0.50)";
 
-  // Animate backdrop backgroundColor & backdropFilter directly (not opacity!)
+  // Animate backdrop backgroundColor cleanly (keep static CSS blur — never animate blur radius!)
   runAnim(
     backdropEl,
     [
-      { backgroundColor: "rgba(10, 16, 28, 0)", backdropFilter: "blur(0px)" },
-      { backgroundColor: targetBg, backdropFilter: "blur(8px)" },
+      { backgroundColor: "rgba(10, 16, 28, 0)" },
+      { backgroundColor: targetBg },
     ],
-    { duration: reduce ? 160 : 380, easing: EASE.soft }
+    { duration: reduce ? 160 : 320, easing: EASE.soft }
   );
 
   if (reduce) {
@@ -187,12 +187,10 @@ export function animateDialogOpen(backdropEl, cardEl) {
     [
       {
         opacity: 0.01,
-        filter: BLUR.surface,
         transform: `perspective(650px) rotateX(-16deg) scale(${SCALE.dialog})`,
       },
       {
         opacity: 1,
-        filter: "blur(0px)",
         transform: "perspective(650px) rotateX(0deg) scale(1)",
       },
     ],
@@ -200,7 +198,7 @@ export function animateDialogOpen(backdropEl, cardEl) {
   );
   // Crisp leading opacity fade ahead of spring tilt (per Animate UI modal.md)
   runAnim(cardEl, [{ opacity: 0 }, { opacity: 1 }], {
-    duration: 240,
+    duration: 220,
     easing: EASE.soft,
     composite: "replace",
   });
@@ -218,10 +216,10 @@ export function animateDialogClose(backdropEl, cardEl) {
   const backAnim = runAnim(
     backdropEl,
     [
-      { backgroundColor: startBg, backdropFilter: "blur(8px)" },
-      { backgroundColor: "rgba(10, 16, 28, 0)", backdropFilter: "blur(0px)" },
+      { backgroundColor: startBg },
+      { backgroundColor: "rgba(10, 16, 28, 0)" },
     ],
-    { duration: reduce ? 120 : 210, easing: EASE.soft }
+    { duration: reduce ? 120 : 190, easing: EASE.soft }
   );
 
   const cardAnim = reduce
@@ -234,16 +232,14 @@ export function animateDialogClose(backdropEl, cardEl) {
         [
           {
             opacity: 1,
-            filter: "blur(0px)",
             transform: "perspective(650px) rotateX(0deg) scale(1)",
           },
           {
             opacity: 0,
-            filter: BLUR.surface,
             transform: "perspective(650px) rotateX(-12deg) scale(0.88)",
           },
         ],
-        { duration: 200, easing: EASE.away }
+        { duration: 190, easing: EASE.away }
       );
 
   const waitFor = cardAnim || backAnim;
@@ -278,12 +274,10 @@ export function animatePopoverOpen(popoverEl) {
     [
       {
         opacity: 0,
-        filter: BLUR.surface,
         transform: `translate3d(0, -6px, 0) scale(${SCALE.popover})`,
       },
       {
         opacity: 1,
-        filter: "blur(0px)",
         transform: "translate3d(0, 0, 0) scale(1)",
       },
     ],
@@ -305,12 +299,10 @@ export function animatePopoverClose(popoverEl) {
         [
           {
             opacity: 1,
-            filter: "blur(0px)",
             transform: "translate3d(0, 0, 0) scale(1)",
           },
           {
             opacity: 0,
-            filter: BLUR.icon,
             transform: `translate3d(0, -4px, 0) scale(${SCALE.menu})`,
           },
         ],
@@ -348,12 +340,10 @@ export function animateToastEnter(toastEl) {
     [
       {
         opacity: 0,
-        filter: BLUR.surface,
         transform: `translate3d(0, 18px, 0) scale(${SCALE.toast})`,
       },
       {
         opacity: 1,
-        filter: "blur(0px)",
         transform: "translate3d(0, 0, 0) scale(1)",
       },
     ],
@@ -374,16 +364,14 @@ export function animateToastExit(toastEl) {
         [
           {
             opacity: 1,
-            filter: "blur(0px)",
             transform: "translate3d(0, 0, 0) scale(1)",
           },
           {
             opacity: 0,
-            filter: BLUR.icon,
             transform: "translate3d(0, 10px, 0) scale(0.95)",
           },
         ],
-        { duration: 200, easing: EASE.away }
+        { duration: 180, easing: EASE.away }
       );
   if (!anim) return Promise.resolve();
   return anim.finished.then(
@@ -413,16 +401,14 @@ export function runPageTransition({ direction = "forward", updateDom, nextViewEl
         [
           {
             opacity: 0,
-            filter: BLUR.panel,
             transform: `perspective(1200px) translate3d(${dx}px, ${dy}px, -24px) scale(${startScale})`,
           },
           {
             opacity: 1,
-            filter: "blur(0px)",
             transform: "perspective(1200px) translate3d(0, 0, 0) scale(1)",
           },
         ],
-        { duration: 380, easing: EASE.out }
+        { duration: 340, easing: EASE.out }
       );
     }
     return;
@@ -516,12 +502,12 @@ export function animateCardFollowThrough(cardRootEl) {
     runAnim(
       el,
       [
-        { opacity: 0.01, filter: "blur(3px)", transform: "translate3d(0, 10px, 0)" },
-        { opacity: 1, filter: "blur(0px)", transform: "translate3d(0, 0, 0)" },
+        { opacity: 0.01, transform: "translate3d(0, 10px, 0)" },
+        { opacity: 1, transform: "translate3d(0, 0, 0)" },
       ],
       {
-        duration: 320,
-        delay: 45 + idx * 28,
+        duration: 280,
+        delay: 40 + idx * 24,
         easing: EASE.out,
         fill: "backwards",
       }

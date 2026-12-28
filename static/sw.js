@@ -1,4 +1,4 @@
-const CACHE_NAME = "lexivault-shell-v8";
+const CACHE_NAME = "lexivault-shell-v10";
 const SHELL_ASSETS = [
   "./",
   "./index.html",
@@ -16,6 +16,7 @@ const SHELL_ASSETS = [
   "./js/sync.js",
   "./js/keybindings.js",
   "./js/audio.js",
+  "./js/game_sfx.js",
   "./js/games.js",
   "./js/icons.js",
   "./js/speech.js",

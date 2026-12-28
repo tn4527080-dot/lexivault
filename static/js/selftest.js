@@ -25,9 +25,11 @@ import { scorePronunciation } from "./speech.js";
 import { computeAnalytics } from "./stats.js";
 import { runWithRetry } from "./sync.js";
 import { getAudioVolume, setAudioVolume } from "./audio.js";
-import { triggerBurst } from "./scene3d.js";
+import { getCanvasFrameStats, triggerBurst } from "./scene3d.js";
 import { isLiquidGlassAvailable } from "./glass.js";
 import { solveSpringLinear } from "./motion.js";
+import { isGameSfxEnabled, playTileClickSfx, setGameSfxEnabled } from "./game_sfx.js";
+import { ArcadeController } from "./games.js";
 
 function assert(cond, message) {
   if (!cond) throw new Error(message);
@@ -288,12 +290,31 @@ export async function runLexiVaultSelfTests() {
     triggerBurst(240, 220, { preset: "flip", ring: true });
     triggerBurst(240, 220, { preset: "page", ring: true });
     triggerBurst(240, 220, { preset: "unlock", ring: true });
+    const stats = getCanvasFrameStats();
+    assert(typeof stats.isSleeping === "boolean" && typeof stats.framesDrawn === "number", "getCanvasFrameStats must return numeric metrics");
   });
 
   run("Animate UI spring ODE solver and Liquid Glass wrapper initialize cleanly", () => {
     const sp = solveSpringLinear(400, 29);
     assert(sp.durationMs > 0 && sp.easing.startsWith("linear("), `Invalid spring curve: ${JSON.stringify(sp)}`);
     assert(typeof isLiquidGlassAvailable() === "boolean", "isLiquidGlassAvailable must return boolean");
+  });
+
+  run("Game SFX toggle and ArcadeController cleanup work safely", () => {
+    const orig = isGameSfxEnabled();
+    try {
+      assert(setGameSfxEnabled(false) === false && isGameSfxEnabled() === false, "SFX disable failed");
+      playTileClickSfx(true);
+      assert(setGameSfxEnabled(true) === true && isGameSfxEnabled() === true, "SFX enable failed");
+    } finally {
+      setGameSfxEnabled(orig);
+    }
+    const dummy = document.createElement("div");
+    const ctrl = new ArcadeController(dummy, () => {}, () => {});
+    ctrl.after(() => {}, 5000);
+    assert(ctrl.timeouts.size === 1, "Expected tracked timeout");
+    ctrl.destroy();
+    assert(ctrl.timeouts.size === 0 && ctrl.rafId === null && ctrl.resizeHandler === null, "destroy() must clean up all timers and listeners");
   });
 
   const allPassed = results.every((r) => r.passed);

@@ -16,6 +16,7 @@ const PRESETS = {
 };
 
 const MAX_REFRACT_SIDE = 780;
+const MAX_ACTIVE_FILTERS = 6;
 const instances = new WeakMap();
 const activeElements = new Set();
 
@@ -56,6 +57,11 @@ export function applyLiquidGlass(el, preset = "card", overrides = {}) {
   }
 
   if (!isLiquidGlassAvailable()) return null;
+
+  // Hard cap simultaneous live SVG displacement filters so GPU framerate stays locked at 60fps
+  if (activeElements.size >= MAX_ACTIVE_FILTERS) {
+    return null;
+  }
 
   const w = el.offsetWidth || 0;
   const h = el.offsetHeight || 0;
