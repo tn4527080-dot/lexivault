@@ -91,6 +91,7 @@ def empty_snapshot() -> dict[str, Any]:
         "settings": {
             "theme": "fjord",
             "audioAccent": "us",
+            "audioVolume": 0.9,
             "autoPlayAudio": True,
             "desiredRetention": 0.9,
             "dailyNewLimit": 30,
@@ -204,6 +205,13 @@ def merge_snapshots(a: dict[str, Any] | None, b: dict[str, Any] | None) -> dict[
         merged_hs[key] = max(_safe_num(hs_a.get(key)), _safe_num(hs_b.get(key)))
     merged_settings = {**empty_snapshot()["settings"], **loser_set, **winner_set}
     merged_settings["highScores"] = merged_hs
+    raw_vol = merged_settings.get("audioVolume", 0.9)
+    try:
+        vol_num = float(raw_vol)
+    except (TypeError, ValueError):
+        vol_num = 0.9
+    merged_settings["audioVolume"] = max(0.0, min(1.0, vol_num))
+    merged_settings["autoPlayAudio"] = merged_settings.get("autoPlayAudio") is not False
 
     return {
         "schemaVersion": 1,

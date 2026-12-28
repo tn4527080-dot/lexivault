@@ -56,7 +56,18 @@ import {
   normalizeKeybindings,
   rebindAction,
 } from "./keybindings.js";
-import { playWordAudio, preloadCardAudio } from "./audio.js";
+import {
+  getAudioVolume,
+  playSampleVoice,
+  playWordAudio,
+  preloadCardAudio,
+  setAudioVolume,
+} from "./audio.js";
+import {
+  initAmbient3DScene,
+  initInteractive3DTilt,
+  refreshAmbientTheme,
+} from "./scene3d.js";
 import {
   enrichWordsBatched,
   guessColumnMapping,
@@ -134,6 +145,85 @@ let captureBindingAction = null;
 let importRows = [];
 let pendingImportTargetDeckId = "";
 let arcade = null;
+let lastNonZeroVolume = 0.9;
+
+const NAV_ORDER = { decks: 0, import: 1, stats: 2, arcade: 3 };
+const VIEW_ELEMENT_IDS = {
+  decks: "viewDecks",
+  study: "viewStudy",
+  import: "viewImport",
+  stats: "viewStats",
+  arcade: "viewArcade",
+};
+
+function prefersReducedMotion() {
+  return Boolean(window.matchMedia?.("(prefers-reduced-motion: reduce)").matches);
+}
+
+function volumeIconName(vol) {
+  if (vol <= 0) return "volumeX";
+  if (vol < 0.5) return "volumeLow";
+  return "volume";
+}
+
+function updateNavIndicator() {
+  const nav = document.querySelector(".main-nav");
+  const indicator = document.getElementById("navIndicator");
+  if (!nav || !indicator) return;
+  const activeBtn = nav.querySelector(".nav-btn.is-active");
+  if (!activeBtn) {
+    indicator.style.opacity = "0";
+    return;
+  }
+  const navRect = nav.getBoundingClientRect();
+  const btnRect = activeBtn.getBoundingClientRect();
+  if (btnRect.width <= 0) return;
+  indicator.style.opacity = "1";
+  indicator.style.setProperty("--ind-x", `${btnRect.left - navRect.left}px`);
+  indicator.style.setProperty("--ind-w", `${btnRect.width}px`);
+}
+
+function maybeAutoPlayCurrentCard() {
+  if (!studySession || !studySession.queue.length) return;
+  const vol = getAudioVolume();
+  if (vol <= 0) return;
+  const settings = getSettings();
+  const accent = settings.audioAccent || "us";
+  const card = studySession.queue[0];
+  if (studySession.mode === "dictation") {
+    playWordAudio(card, accent);
+    return;
+  }
+  if (settings.autoPlayAudio === false) return;
+  if (
+    studySession.mode === "flashcard" ||
+    studySession.mode === "pronounce" ||
+    (studySession.mode === "quiz" && !studySession.quizReverse)
+  ) {
+    playWordAudio(card, accent);
+  }
+}
+
+function animateCardExitThen(exitClass, callback) {
+  if (!studySession) return;
+  if (studySession.isTransitioning) return;
+  const wrapper = document.getElementById("activeCardWrapper");
+  if (!wrapper || prefersReducedMotion()) {
+    callback();
+    return;
+  }
+  studySession.isTransitioning = true;
+  document.querySelectorAll(".card-stack-layer").forEach((el) => {
+    el.classList.add("is-promoting");
+  });
+  wrapper.classList.remove("card-enter-next", "card-enter-undo");
+  wrapper.classList.add(exitClass);
+  setTimeout(() => {
+    if (!studySession) return;
+    studySession.isTransitioning = false;
+    callback();
+  }, 210);
+}
 
 function getFsrsOpts(applyFuzz = false) {
   const s = getSettings();
@@ -152,6 +242,7 @@ function applyTheme(themeId) {
   const valid = THEMES.some((t) => t.id === themeId) ? themeId : "fjord";
   document.documentElement.dataset.theme = valid;
   renderThemePopover();
+  refreshAmbientTheme();
 }
 
 function renderThemePopover() {
@@ -177,21 +268,42 @@ function renderThemePopover() {
 }
 
 function switchView(view) {
+  const prevView = activeView;
   activeView = view;
   stopActiveRecognition();
   if (view !== "arcade" && arcade) arcade.destroy();
-  document.getElementById("viewDecks").hidden = view !== "decks";
-  document.getElementById("viewStudy").hidden = view !== "study";
-  document.getElementById("viewImport").hidden = view !== "import";
-  document.getElementById("viewStats").hidden = view !== "stats";
-  document.getElementById("viewArcade").hidden = view !== "arcade";
+
+  Object.entries(VIEW_ELEMENT_IDS).forEach(([key, id]) => {
+    const el = document.getElementById(id);
+    if (!el) return;
+    el.classList.remove("view-enter-right", "view-enter-left", "view-enter-zoom");
+    el.hidden = key !== view;
+  });
+
   document.querySelectorAll(".nav-btn").forEach((btn) => {
     btn.classList.toggle("is-active", btn.dataset.view === view);
   });
+
   if (view === "decks") renderDashboard();
   if (view === "import") refreshImportDeckDropdown();
   if (view === "stats") renderStatsView();
   if (view === "arcade") renderArcadeMenu();
+
+  const nextEl = document.getElementById(VIEW_ELEMENT_IDS[view]);
+  if (nextEl && prevView !== view && !prefersReducedMotion()) {
+    let animClass = "view-enter-zoom";
+    if (prevView in NAV_ORDER && view in NAV_ORDER) {
+      animClass = NAV_ORDER[view] >= NAV_ORDER[prevView] ? "view-enter-right" : "view-enter-left";
+    }
+    void nextEl.offsetWidth;
+    nextEl.classList.add(animClass);
+    nextEl.addEventListener(
+      "animationend",
+      () => nextEl.classList.remove(animClass),
+      { once: true }
+    );
+  }
+  requestAnimationFrame(updateNavIndicator);
 }
 
 /* ==================== DASHBOARD & BENTO STRIP ==================== */
@@ -273,7 +385,7 @@ function renderBentoDashboard(decks, allCards, logs) {
   }
 
   document.getElementById("statsStrip").innerHTML = `
-    <div class="bento-tile bento-hero">
+    <div class="bento-tile bento-hero stagger-in" style="--stagger-i:0">
       <div class="bento-hero-top">
         <div>
           <div class="stat-label">${icon("target", 15)} Cần ôn hôm nay</div>
@@ -286,19 +398,19 @@ function renderBentoDashboard(decks, allCards, logs) {
       ${buildMaturityBarHtml(analytics)}
     </div>
 
-    <div class="bento-tile">
+    <div class="bento-tile stagger-in" style="--stagger-i:1">
       <div class="stat-label">${icon("checkCircle", 15)} Tỉ lệ nhớ thực tế</div>
       <div class="stat-value">${analytics.trueRetention}%</div>
       <div class="stat-label">${analytics.totalReviews} lượt ôn đã ghi nhận</div>
     </div>
 
-    <div class="bento-tile">
+    <div class="bento-tile stagger-in" style="--stagger-i:2">
       <div class="stat-label">${icon("flame", 15)} Chuỗi ngày học</div>
       <div class="stat-value">${streak} <span style="font-family:var(--font-sans);font-size:14px;font-weight:500;color:var(--muted)">ngày</span></div>
       <div class="stat-label">${analytics.difficultCards.length} từ cần chú ý ôn kỹ</div>
     </div>
 
-    <div class="bento-tile">
+    <div class="bento-tile stagger-in" style="--stagger-i:3">
       <div class="stat-label">${icon("chart", 15)} 28 ngày gần đây</div>
       <div class="heatmap-grid">${buildHeatmapCellsHtml(logs)}</div>
     </div>
@@ -322,14 +434,14 @@ function renderDashboard() {
   }
 
   grid.innerHTML = decks
-    .map((deck) => {
+    .map((deck, deckIdx) => {
       const cards = allCards.filter((c) => c.deckId === deck.id);
       const p = getDeckProgress(cards);
       const pct = p.total > 0 ? Math.round((p.seenOnce / p.total) * 100) : 0;
       const lockTitle = `Hoàn thành 1 lượt Flashcard của bộ từ này (${p.seenOnce}/${p.total} từ) để mở khóa`;
       const noCards = p.total === 0;
       return `
-        <article class="deck-card" data-deck-id="${escapeHtml(deck.id)}">
+        <article class="deck-card stagger-in" style="--stagger-i:${Math.min(deckIdx, 7)}" data-deck-id="${escapeHtml(deck.id)}">
           <div class="deck-card-top">
             <div>
               <h2 class="deck-title">${escapeHtml(deck.name)}</h2>
@@ -695,6 +807,9 @@ function startStudySession(deckId, mode, practiceAll = false) {
     speechInterim: "",
     speechResult: null,
     speechError: "",
+    // Motion state
+    cardEnterAnim: "next",
+    isTransitioning: false,
   };
 
   if (mode === "quiz" && queue.length) {
@@ -704,15 +819,8 @@ function startStudySession(deckId, mode, practiceAll = false) {
   switchView("study");
   renderStudyView();
 
-  // Auto-play audio on entry for Dictation, Quiz (en->vi), Pronounce, and Flashcard (if enabled)
-  if (queue.length) {
-    const accent = settings.audioAccent || "us";
-    if (mode === "dictation" || mode === "quiz" || mode === "pronounce") {
-      playWordAudio(queue[0], accent);
-    } else if (mode === "flashcard" && settings.autoPlayAudio) {
-      playWordAudio(queue[0], accent);
-    }
-  }
+  // Auto-play audio on entry (respects autoPlayAudio setting & volume; Dictation always auto-plays)
+  maybeAutoPlayCurrentCard();
 }
 
 function maskWordInExample(example, word) {
@@ -804,12 +912,38 @@ function buildSpeechFeedbackHtml() {
   return "";
 }
 
+function updateFlashcardSpeechUIInPlace() {
+  if (!studySession || studySession.mode !== "flashcard") return false;
+  const cardEl = document.getElementById("activeFlashcard");
+  if (!cardEl) return false;
+  const fbFront = document.getElementById("speechFeedbackFront");
+  const fbBack = document.getElementById("speechFeedbackBack");
+  const html = buildSpeechFeedbackHtml();
+  if (fbFront) fbFront.innerHTML = !studySession.flipped ? html : "";
+  if (fbBack) fbBack.innerHTML = studySession.flipped ? html : "";
+
+  const kb = normalizeKeybindings(getSettings().keybindings);
+  for (const suf of ["Front", "Back"]) {
+    const btn = document.getElementById(`micBtn${suf}`);
+    if (!btn) continue;
+    btn.classList.toggle("is-listening", studySession.speechListening);
+    btn.innerHTML = `${icon(studySession.speechListening ? "micOff" : "mic", 14)} ${studySession.speechListening ? "Dừng mic" : "Luyện nói"} <span class="kbd">${formatKeyCode(kb.pronounce)}</span>`;
+  }
+  return true;
+}
+
+function rerenderStudyPreservingFlip() {
+  if (!updateFlashcardSpeechUIInPlace()) {
+    renderStudyView();
+  }
+}
+
 async function triggerPronunciationCheck() {
-  if (!studySession || !studySession.queue.length) return;
+  if (!studySession || !studySession.queue.length || studySession.isTransitioning) return;
   if (studySession.speechListening) {
     stopActiveRecognition();
     studySession.speechListening = false;
-    renderStudyView();
+    rerenderStudyPreservingFlip();
     return;
   }
   const card = studySession.queue[0];
@@ -817,25 +951,25 @@ async function triggerPronunciationCheck() {
   studySession.speechInterim = "";
   studySession.speechResult = null;
   studySession.speechError = "";
-  renderStudyView();
+  rerenderStudyPreservingFlip();
 
   try {
     const res = await listenAndEvaluate(card.word, getSettings().audioAccent || "us", {
       onInterim: (text) => {
         if (!studySession) return;
         studySession.speechInterim = text;
-        renderStudyView();
+        rerenderStudyPreservingFlip();
       },
     });
     if (!studySession) return;
     studySession.speechListening = false;
     studySession.speechResult = res;
-    renderStudyView();
+    rerenderStudyPreservingFlip();
   } catch (err) {
     if (!studySession) return;
     studySession.speechListening = false;
     studySession.speechError = err.message || "Không thể chấm phát âm lúc này.";
-    renderStudyView();
+    rerenderStudyPreservingFlip();
   }
 }
 
@@ -863,6 +997,48 @@ function renderStudyView() {
       <div class="unlock-banner">
         <strong>Chúc mừng! Bạn đã hoàn thành lượt Flashcard đầu của bộ "${escapeHtml(studySession.deckName)}" và mở khóa chế độ Điền từ Tiếng Anh.</strong>
         <button type="button" class="btn btn-primary btn-sm" id="jumpTypingBtn">Chuyển sang Điền từ Tiếng Anh ngay</button>
+      </div>
+    `
+    : "";
+
+  const currentVol = Math.round(getAudioVolume() * 100);
+  const autoPlayOn = getSettings().autoPlayAudio !== false;
+  const studyAudioBarHtml = studySession.queue.length
+    ? `
+      <div class="study-audio-toolbar">
+        <button
+          type="button"
+          class="toggle-pill ${autoPlayOn ? "is-on" : ""}"
+          id="studyAutoPlayToggle"
+          aria-pressed="${autoPlayOn}"
+          title="${studySession.mode === "dictation" ? "Chế độ Nghe chép luôn tự đọc âm thanh" : "Bật hoặc tắt tự động phát âm mỗi khi chuyển sang từ mới"}"
+        >
+          ${icon(autoPlayOn ? "zap" : "volumeX", 14)}
+          <span>Tự đọc khi sang từ mới: <strong>${autoPlayOn ? "Bật" : "Tắt"}</strong></span>
+        </button>
+
+        <div class="volume-inline-group">
+          <button
+            type="button"
+            class="volume-mute-btn"
+            id="studyMuteBtn"
+            aria-label="${currentVol === 0 ? "Bật lại âm lượng" : "Tắt tiếng tạm thời"}"
+            title="${currentVol === 0 ? "Bật lại âm lượng" : "Tắt tiếng tạm thời"}"
+          >
+            ${icon(volumeIconName(currentVol / 100), 15)}
+          </button>
+          <input
+            type="range"
+            id="studyVolumeRange"
+            class="volume-slider-inline"
+            min="0"
+            max="100"
+            step="5"
+            value="${currentVol}"
+            aria-label="Âm lượng giọng đọc"
+          />
+          <span class="volume-pct-badge" id="studyVolumePct">${currentVol}%</span>
+        </div>
       </div>
     `
     : "";
@@ -897,6 +1073,7 @@ function renderStudyView() {
         </button>
       </div>
     </div>
+    ${studyAudioBarHtml}
     ${unlockBanner}
   `;
 
@@ -958,60 +1135,61 @@ function renderStudyView() {
     </div>
   `;
 
+  const enterAnimClass =
+    studySession.cardEnterAnim === "undo"
+      ? "card-enter-undo"
+      : studySession.cardEnterAnim === "next"
+        ? "card-enter-next"
+        : "";
+  studySession.cardEnterAnim = "";
+
+  const stackLayersHtml = `
+    ${studySession.queue.length > 2 ? `<div class="card-stack-layer is-back-2" aria-hidden="true"></div>` : ""}
+    ${studySession.queue.length > 1 ? `<div class="card-stack-layer is-back-1" aria-hidden="true"></div>` : ""}
+  `;
+
   if (studySession.mode === "flashcard") {
     container.innerHTML = `
       ${headerHtml}
       <div class="card-stage">
-        <div class="flashcard ${studySession.flipped ? "is-flipped" : ""}" id="activeFlashcard" role="button" tabindex="0" aria-label="Nhấn để lật thẻ">
-          <div class="card-face card-front">
-            <div class="card-badge-row">
-              ${card.pos ? `<span class="pos-badge">${escapeHtml(card.pos)}</span>` : ""}
-              ${card.audioSource ? `<span class="source-badge">${escapeHtml(card.audioSource)}</span>` : ""}
-              <span class="source-badge">${card.flashcardSeenCount > 0 ? `Đã xem ${card.flashcardSeenCount} lần` : "Mới"}</span>
+        ${stackLayersHtml}
+        <div class="active-card-wrapper ${enterAnimClass}" id="activeCardWrapper">
+          <div class="flashcard ${studySession.flipped ? "is-flipped" : ""}" id="activeFlashcard" role="button" tabindex="0" aria-label="Nhấn để lật thẻ">
+            <div class="card-face card-front">
+              <div class="card-badge-row">
+                ${card.pos ? `<span class="pos-badge">${escapeHtml(card.pos)}</span>` : ""}
+                ${card.audioSource ? `<span class="source-badge">${escapeHtml(card.audioSource)}</span>` : ""}
+                <span class="source-badge">${card.flashcardSeenCount > 0 ? `Đã xem ${card.flashcardSeenCount} lần` : "Mới"}</span>
+              </div>
+              <h2 class="headword">${escapeHtml(card.word)}</h2>
+              ${card.ipa ? `<div class="ipa">${escapeHtml(card.ipa)}</div>` : ""}
+              ${audioBarHtml("Front")}
+              <div id="speechFeedbackFront" style="width:100%;display:flex;justify-content:center">${!studySession.flipped ? buildSpeechFeedbackHtml() : ""}</div>
+              <span class="flip-hint">Nhấn thẻ hoặc <span class="kbd">${formatKeyCode(kb.flip)}</span> để lật 3D xem nghĩa</span>
             </div>
-            <h2 class="headword">${escapeHtml(card.word)}</h2>
-            ${card.ipa ? `<div class="ipa">${escapeHtml(card.ipa)}</div>` : ""}
-            ${audioBarHtml("Front")}
-            ${!studySession.flipped ? buildSpeechFeedbackHtml() : ""}
-            <span class="flip-hint">Nhấn thẻ hoặc <span class="kbd">${formatKeyCode(kb.flip)}</span> để xem nghĩa &amp; định nghĩa</span>
-          </div>
 
-          <div class="card-face card-back">
-            <div class="card-badge-row">
-              <span class="source-badge" style="font-family:var(--font-display);font-size:15px;color:var(--ink)">${escapeHtml(card.word)}</span>
-              ${card.ipa ? `<span class="ipa" style="font-size:13px">${escapeHtml(card.ipa)}</span>` : ""}
-              ${card.pos ? `<span class="pos-badge">${escapeHtml(card.pos)}</span>` : ""}
-              <button type="button" class="link-btn" id="flashcardPickImageBtn" title="Chọn lại hình ảnh phù hợp cho từ này" style="font-size:12px">
-                ${icon("image", 13)} ${card.imageUrl ? "Đổi ảnh" : "Thêm ảnh"}
-              </button>
+            <div class="card-face card-back">
+              <div class="card-badge-row">
+                <span class="source-badge" style="font-family:var(--font-display);font-size:15px;color:var(--ink)">${escapeHtml(card.word)}</span>
+                ${card.ipa ? `<span class="ipa" style="font-size:13px">${escapeHtml(card.ipa)}</span>` : ""}
+                ${card.pos ? `<span class="pos-badge">${escapeHtml(card.pos)}</span>` : ""}
+                <button type="button" class="link-btn" id="flashcardPickImageBtn" title="Chọn lại hình ảnh phù hợp cho từ này" style="font-size:12px">
+                  ${icon("image", 13)} ${card.imageUrl ? "Đổi ảnh" : "Thêm ảnh"}
+                </button>
+              </div>
+              ${card.imageUrl ? `<div class="card-image-wrap"><img src="${escapeHtml(card.imageUrl)}" alt="${escapeHtml(card.word)}" referrerpolicy="no-referrer" onerror="this.parentElement.remove()" /></div>` : ""}
+              <p class="meaning-vi">${escapeHtml(card.meaning)}</p>
+              ${buildRichDetailsHtml(card)}
+              ${audioBarHtml("Back")}
+              <div id="speechFeedbackBack" style="width:100%;display:flex;justify-content:center">${studySession.flipped ? buildSpeechFeedbackHtml() : ""}</div>
             </div>
-            ${card.imageUrl ? `<div class="card-image-wrap"><img src="${escapeHtml(card.imageUrl)}" alt="${escapeHtml(card.word)}" referrerpolicy="no-referrer" onerror="this.parentElement.remove()" /></div>` : ""}
-            <p class="meaning-vi">${escapeHtml(card.meaning)}</p>
-            ${buildRichDetailsHtml(card)}
-            ${audioBarHtml("Back")}
-            ${studySession.flipped ? buildSpeechFeedbackHtml() : ""}
           </div>
         </div>
       </div>
 
-      ${
-        studySession.flipped
-          ? `<div class="rating-bar">
-              ${RATING_META.map(
-                (r) => `
-                <button type="button" class="rate-btn" data-rating="${r.value}">
-                  <span class="rate-interval">${escapeHtml(previews[r.value].label)}</span>
-                  <span class="rate-label">${r.label}</span>
-                  <span class="kbd">${formatKeyCode(kb[r.kbKey])}</span>
-                </button>`
-              ).join("")}
-            </div>`
-          : `<div class="flip-action-row">
-              <button type="button" class="btn btn-primary" id="flipCardBtn">
-                Lật xem đáp án <span class="kbd kbd-on-primary">${formatKeyCode(kb.flip)}</span>
-              </button>
-            </div>`
-      }
+      <div id="studyFlashcardFooter">
+        ${buildFlashcardFooterHtml(previews, kb)}
+      </div>
     `;
 
     bindStudyChrome();
@@ -1019,7 +1197,6 @@ function renderStudyView() {
       if (e.target.closest("button")) return;
       toggleFlip();
     });
-    container.querySelector("#flipCardBtn")?.addEventListener("click", toggleFlip);
     container.querySelector("#flashcardPickImageBtn")?.addEventListener("click", (e) => {
       e.stopPropagation();
       openImagePickerModal(card.id, (updatedCard) => {
@@ -1031,9 +1208,7 @@ function renderStudyView() {
       });
     });
     bindAudioAndMicButtons(container, card, ["Front", "Back"]);
-    container.querySelectorAll("[data-rating]").forEach((btn) => {
-      btn.addEventListener("click", () => rateCurrentCard(Number(btn.dataset.rating)));
-    });
+    bindFlashcardFooterButtons();
   } else if (studySession.mode === "typing" || studySession.mode === "dictation") {
     const isDictation = studySession.mode === "dictation";
     const maskedExample = maskWordInExample(card.example, card.word);
@@ -1041,7 +1216,7 @@ function renderStudyView() {
 
     container.innerHTML = `
       ${headerHtml}
-      <div class="typing-card">
+      <div class="typing-card ${enterAnimClass}" id="activeCardWrapper">
         <div class="card-badge-row">
           ${card.pos ? `<span class="pos-badge">${escapeHtml(card.pos)}</span>` : ""}
           <span class="source-badge">${isDictation ? "Nghe phát âm Oxford rồi gõ lại" : "Điền từ Tiếng Anh"}</span>
@@ -1155,7 +1330,7 @@ function renderStudyView() {
     const rev = studySession.quizReverse;
     container.innerHTML = `
       ${headerHtml}
-      <div class="typing-card">
+      <div class="typing-card ${enterAnimClass}" id="activeCardWrapper">
         <div class="card-badge-row">
           ${card.pos ? `<span class="pos-badge">${escapeHtml(card.pos)}</span>` : ""}
           <button type="button" class="btn btn-sm" id="toggleQuizDirBtn">
@@ -1219,7 +1394,7 @@ function renderStudyView() {
     const supported = isSpeechRecognitionSupported();
     container.innerHTML = `
       ${headerHtml}
-      <div class="typing-card">
+      <div class="typing-card ${enterAnimClass}" id="activeCardWrapper">
         <div class="card-badge-row">
           ${card.pos ? `<span class="pos-badge">${escapeHtml(card.pos)}</span>` : ""}
           <span class="source-badge">Phòng luyện phát âm Micro</span>
@@ -1264,19 +1439,51 @@ function renderStudyView() {
     bindAudioAndMicButtons(container, card, ["Pr"]);
     container.querySelector("#micHeroBtn")?.addEventListener("click", triggerPronunciationCheck);
     container.querySelector("#pronounceNextBtn")?.addEventListener("click", () => {
+      if (!studySession || studySession.isTransitioning) return;
       stopActiveRecognition();
-      studySession.queue.shift();
-      studySession.reviewedCount += 1;
-      studySession.speechListening = false;
-      studySession.speechInterim = "";
-      studySession.speechResult = null;
-      studySession.speechError = "";
-      if (studySession.queue.length) {
-        playWordAudio(studySession.queue[0], getSettings().audioAccent || "us");
-      }
-      renderStudyView();
+      animateCardExitThen("card-exit-next", () => {
+        studySession.queue.shift();
+        studySession.reviewedCount += 1;
+        studySession.speechListening = false;
+        studySession.speechInterim = "";
+        studySession.speechResult = null;
+        studySession.speechError = "";
+        studySession.cardEnterAnim = "next";
+        renderStudyView();
+        maybeAutoPlayCurrentCard();
+      });
     });
   }
+}
+
+function buildFlashcardFooterHtml(previews, kb) {
+  if (!studySession) return "";
+  if (studySession.flipped) {
+    return `<div class="rating-bar rating-bar-enter">
+      ${RATING_META.map(
+        (r) => `
+        <button type="button" class="rate-btn" data-rating="${r.value}">
+          <span class="rate-interval">${escapeHtml(previews[r.value].label)}</span>
+          <span class="rate-label">${r.label}</span>
+          <span class="kbd">${formatKeyCode(kb[r.kbKey])}</span>
+        </button>`
+      ).join("")}
+    </div>`;
+  }
+  return `<div class="flip-action-row">
+    <button type="button" class="btn btn-primary" id="flipCardBtn">
+      Lật xem đáp án <span class="kbd kbd-on-primary">${formatKeyCode(kb.flip)}</span>
+    </button>
+  </div>`;
+}
+
+function bindFlashcardFooterButtons() {
+  const footer = document.getElementById("studyFlashcardFooter");
+  if (!footer) return;
+  footer.querySelector("#flipCardBtn")?.addEventListener("click", toggleFlip);
+  footer.querySelectorAll("[data-rating]").forEach((btn) => {
+    btn.addEventListener("click", () => rateCurrentCard(Number(btn.dataset.rating)));
+  });
 }
 
 function bindAudioAndMicButtons(container, card, suffixes) {
@@ -1313,6 +1520,50 @@ function bindStudyChrome() {
   container.querySelector("#jumpTypingBtn")?.addEventListener("click", () => {
     startStudySession(studySession.deckId, "typing", true);
   });
+
+  // Quick audio toolbar bindings
+  container.querySelector("#studyAutoPlayToggle")?.addEventListener("click", (e) => {
+    const next = getSettings().autoPlayAudio === false;
+    updateSettings({ autoPlayAudio: next });
+    const btn = e.currentTarget;
+    btn.classList.toggle("is-on", next);
+    btn.setAttribute("aria-pressed", String(next));
+    btn.innerHTML = `${icon(next ? "zap" : "volumeX", 14)} <span>Tự đọc khi sang từ mới: <strong>${next ? "Bật" : "Tắt"}</strong></span>`;
+    showToast(next ? "Đã bật tự động đọc từ khi sang từ mới." : "Đã tắt tự động đọc từ khi sang từ mới.", "info");
+  });
+
+  const volRange = container.querySelector("#studyVolumeRange");
+  const volPct = container.querySelector("#studyVolumePct");
+  const muteBtn = container.querySelector("#studyMuteBtn");
+  const syncVolumeVisuals = (pct) => {
+    if (volRange) volRange.value = String(pct);
+    if (volPct) volPct.textContent = `${pct}%`;
+    if (muteBtn) {
+      muteBtn.innerHTML = icon(volumeIconName(pct / 100), 15);
+      const label = pct === 0 ? "Bật lại âm lượng" : "Tắt tiếng tạm thời";
+      muteBtn.setAttribute("aria-label", label);
+      muteBtn.title = label;
+    }
+  };
+  volRange?.addEventListener("input", () => {
+    const pct = Math.max(0, Math.min(100, Number(volRange.value) || 0));
+    const vol = pct / 100;
+    if (vol > 0) lastNonZeroVolume = vol;
+    setAudioVolume(vol);
+    syncVolumeVisuals(pct);
+  });
+  volRange?.addEventListener("change", () => {
+    const vol = Math.max(0, Math.min(100, Number(volRange.value) || 0)) / 100;
+    updateSettings({ audioVolume: vol });
+  });
+  muteBtn?.addEventListener("click", () => {
+    const cur = getAudioVolume();
+    const nextVol = cur > 0 ? 0 : Math.max(0.2, lastNonZeroVolume || 0.9);
+    if (cur > 0) lastNonZeroVolume = cur;
+    setAudioVolume(nextVol);
+    updateSettings({ audioVolume: nextVol });
+    syncVolumeVisuals(Math.round(nextVol * 100));
+  });
 }
 
 function resetStudyCardTransientState() {
@@ -1337,27 +1588,35 @@ function resetStudyCardTransientState() {
 }
 
 function buryCurrentCard() {
-  if (!studySession || !studySession.queue.length) return;
+  if (!studySession || !studySession.queue.length || studySession.isTransitioning) return;
   stopActiveRecognition();
-  const card = studySession.queue.shift();
-  const prevCard = structuredClone(card);
-  buryCardUntilTomorrow(card.id);
-  studySession.history.push({ prevCard, logId: null, action: "bury" });
-  resetStudyCardTransientState();
-  renderStudyView();
-  showToast(`Đã hoãn "${card.word}" đến ngày mai.`, "info");
+  animateCardExitThen("card-exit-next", () => {
+    const card = studySession.queue.shift();
+    const prevCard = structuredClone(card);
+    buryCardUntilTomorrow(card.id);
+    studySession.history.push({ prevCard, logId: null, action: "bury" });
+    resetStudyCardTransientState();
+    studySession.cardEnterAnim = "next";
+    renderStudyView();
+    maybeAutoPlayCurrentCard();
+    showToast(`Đã hoãn "${card.word}" đến ngày mai.`, "info");
+  });
 }
 
 function suspendCurrentCard() {
-  if (!studySession || !studySession.queue.length) return;
+  if (!studySession || !studySession.queue.length || studySession.isTransitioning) return;
   stopActiveRecognition();
-  const card = studySession.queue.shift();
-  const prevCard = structuredClone(card);
-  toggleSuspendCard(card.id);
-  studySession.history.push({ prevCard, logId: null, action: "suspend" });
-  resetStudyCardTransientState();
-  renderStudyView();
-  showToast(`Đã tạm ẩn "${card.word}". Có thể bật lại trong Quản lý từ.`, "info");
+  animateCardExitThen("card-exit-next", () => {
+    const card = studySession.queue.shift();
+    const prevCard = structuredClone(card);
+    toggleSuspendCard(card.id);
+    studySession.history.push({ prevCard, logId: null, action: "suspend" });
+    resetStudyCardTransientState();
+    studySession.cardEnterAnim = "next";
+    renderStudyView();
+    maybeAutoPlayCurrentCard();
+    showToast(`Đã tạm ẩn "${card.word}". Có thể bật lại trong Quản lý từ.`, "info");
+  });
 }
 
 function selectQuizOption(idx) {
@@ -1397,26 +1656,59 @@ function selectQuizOption(idx) {
 }
 
 function advanceQuizCard() {
-  if (!studySession || studySession.mode !== "quiz") return;
-  studySession.queue.shift();
-  studySession.quizSelectedIdx = -1;
-  if (studySession.queue.length) {
-    studySession.quizOptions = buildQuizOptions(
-      studySession.queue[0],
-      studySession.deckId,
-      studySession.quizReverse
-    );
-    if (!studySession.quizReverse) {
-      playWordAudio(studySession.queue[0], getSettings().audioAccent || "us");
+  if (!studySession || studySession.mode !== "quiz" || studySession.isTransitioning) return;
+  animateCardExitThen("card-exit-next", () => {
+    studySession.queue.shift();
+    studySession.quizSelectedIdx = -1;
+    if (studySession.queue.length) {
+      studySession.quizOptions = buildQuizOptions(
+        studySession.queue[0],
+        studySession.deckId,
+        studySession.quizReverse
+      );
     }
-  }
-  renderStudyView();
+    studySession.cardEnterAnim = "next";
+    renderStudyView();
+    maybeAutoPlayCurrentCard();
+  });
 }
 
 function toggleFlip() {
-  if (!studySession || studySession.mode !== "flashcard" || !studySession.queue.length) return;
+  if (!studySession || studySession.mode !== "flashcard" || !studySession.queue.length || studySession.isTransitioning) return;
   studySession.flipped = !studySession.flipped;
-  renderStudyView();
+  const cardEl = document.getElementById("activeFlashcard");
+  if (!cardEl) {
+    renderStudyView();
+    return;
+  }
+  cardEl.classList.toggle("is-flipped", studySession.flipped);
+  cardEl.classList.remove("is-flipping");
+  void cardEl.offsetWidth;
+  cardEl.classList.add("is-flipping");
+  setTimeout(() => cardEl.classList.remove("is-flipping"), 580);
+
+  const footer = document.getElementById("studyFlashcardFooter");
+  if (footer) {
+    const kb = normalizeKeybindings(getSettings().keybindings);
+    const card = studySession.queue[0];
+    const previews = previewRatings(
+      card,
+      Date.now(),
+      getSettings().desiredRetention || 0.9,
+      studySession.mode,
+      getFsrsOpts(false)
+    );
+    footer.innerHTML = buildFlashcardFooterHtml(previews, kb);
+    bindFlashcardFooterButtons();
+  }
+
+  const fbFront = document.getElementById("speechFeedbackFront");
+  const fbBack = document.getElementById("speechFeedbackBack");
+  if (fbFront && fbBack) {
+    const html = buildSpeechFeedbackHtml();
+    fbFront.innerHTML = !studySession.flipped ? html : "";
+    fbBack.innerHTML = studySession.flipped ? html : "";
+  }
 }
 
 function triggerTypingHint() {
@@ -1453,73 +1745,80 @@ function checkTypingAnswer(rawValue) {
 }
 
 function rateCurrentCard(rating) {
-  if (!studySession || !studySession.queue.length) return;
+  if (!studySession || !studySession.queue.length || studySession.isTransitioning) return;
   stopActiveRecognition();
-  const card = studySession.queue.shift();
-  const prevCard = structuredClone(card);
-  const wasUnlocked = getDeckProgress(getCards(studySession.deckId)).isTypingUnlocked;
+  const exitClass =
+    rating === RATING.AGAIN
+      ? "card-exit-again"
+      : rating === RATING.HARD
+        ? "card-exit-hard"
+        : rating === RATING.EASY
+          ? "card-exit-easy"
+          : "card-exit-good";
 
-  const now = Date.now();
-  const updated = scheduleCard(
-    card,
-    rating,
-    now,
-    getSettings().desiredRetention || 0.9,
-    studySession.mode,
-    getFsrsOpts(true)
-  );
-  const log = {
-    id: uid("log"),
-    cardId: card.id,
-    deckId: card.deckId,
-    mode: studySession.mode,
-    rating,
-    stateBefore: prevCard.fsrs?.state || "new",
-    dueBefore: prevCard.fsrs?.dueAt || now,
-    scheduledDays: updated.fsrs.scheduledDays || 0,
-    reviewedAt: now,
-  };
-  saveCard(updated, log);
-  studySession.history.push({ prevCard, logId: log.id });
-  studySession.reviewedCount += 1;
+  animateCardExitThen(exitClass, () => {
+    const card = studySession.queue.shift();
+    const prevCard = structuredClone(card);
+    const wasUnlocked = getDeckProgress(getCards(studySession.deckId)).isTypingUnlocked;
 
-  if (
-    !studySession.practiceAll &&
-    (updated.fsrs.state === "learning" || updated.fsrs.state === "relearning") &&
-    updated.fsrs.dueAt <= now + 8 * 60_000
-  ) {
-    const insertAt = Math.min(studySession.queue.length, rating === RATING.AGAIN ? 1 : 2);
-    studySession.queue.splice(insertAt, 0, updated);
-  }
+    const now = Date.now();
+    const updated = scheduleCard(
+      card,
+      rating,
+      now,
+      getSettings().desiredRetention || 0.9,
+      studySession.mode,
+      getFsrsOpts(true)
+    );
+    const log = {
+      id: uid("log"),
+      cardId: card.id,
+      deckId: card.deckId,
+      mode: studySession.mode,
+      rating,
+      stateBefore: prevCard.fsrs?.state || "new",
+      dueBefore: prevCard.fsrs?.dueAt || now,
+      scheduledDays: updated.fsrs.scheduledDays || 0,
+      reviewedAt: now,
+    };
+    saveCard(updated, log);
+    studySession.history.push({ prevCard, logId: log.id });
+    studySession.reviewedCount += 1;
 
-  const nowUnlocked = getDeckProgress(getCards(studySession.deckId)).isTypingUnlocked;
-  if (!wasUnlocked && nowUnlocked && studySession.mode === "flashcard") {
-    studySession.unlockedJustNow = true;
-    showToast("Đã mở khóa chế độ Điền từ Tiếng Anh cho bộ từ này!", "success");
-  }
-
-  studySession.flipped = false;
-  studySession.typingChecked = false;
-  studySession.typingInputValue = "";
-  studySession.typingCorrect = false;
-  studySession.typingHintLevel = 0;
-  studySession.dictationShowMeaning = false;
-  studySession.speechListening = false;
-  studySession.speechInterim = "";
-  studySession.speechResult = null;
-  studySession.speechError = "";
-
-  if (studySession.queue.length) {
-    const accent = getSettings().audioAccent || "us";
-    if (studySession.mode === "dictation" || (studySession.mode === "flashcard" && getSettings().autoPlayAudio)) {
-      playWordAudio(studySession.queue[0], accent);
+    if (
+      !studySession.practiceAll &&
+      (updated.fsrs.state === "learning" || updated.fsrs.state === "relearning") &&
+      updated.fsrs.dueAt <= now + 8 * 60_000
+    ) {
+      const insertAt = Math.min(studySession.queue.length, rating === RATING.AGAIN ? 1 : 2);
+      studySession.queue.splice(insertAt, 0, updated);
     }
-  }
-  renderStudyView();
+
+    const nowUnlocked = getDeckProgress(getCards(studySession.deckId)).isTypingUnlocked;
+    if (!wasUnlocked && nowUnlocked && studySession.mode === "flashcard") {
+      studySession.unlockedJustNow = true;
+      showToast("Đã mở khóa chế độ Điền từ Tiếng Anh cho bộ từ này!", "success");
+    }
+
+    studySession.flipped = false;
+    studySession.typingChecked = false;
+    studySession.typingInputValue = "";
+    studySession.typingCorrect = false;
+    studySession.typingHintLevel = 0;
+    studySession.dictationShowMeaning = false;
+    studySession.speechListening = false;
+    studySession.speechInterim = "";
+    studySession.speechResult = null;
+    studySession.speechError = "";
+    studySession.cardEnterAnim = "next";
+
+    renderStudyView();
+    maybeAutoPlayCurrentCard();
+  });
 }
 
 function undoLastReview() {
-  if (!studySession || !studySession.history.length) return;
+  if (!studySession || !studySession.history.length || studySession.isTransitioning) return;
   stopActiveRecognition();
   const last = studySession.history.pop();
   restoreCardAndRemoveLog(last.prevCard, last.logId);
@@ -1529,6 +1828,7 @@ function undoLastReview() {
     studySession.reviewedCount = Math.max(0, studySession.reviewedCount - 1);
   }
   resetStudyCardTransientState();
+  studySession.cardEnterAnim = "undo";
   renderStudyView();
   showToast(last.action === "bury" ? "Đã hoàn tác hoãn thẻ." : last.action === "suspend" ? "Đã bỏ ẩn thẻ." : "Đã hoàn tác thẻ vừa đánh giá.");
 }
@@ -2235,8 +2535,10 @@ function openSettingsModal(activeTab = "shortcuts") {
 
   const body = document.getElementById("settingsTabBody");
   if (activeTab === "shortcuts") {
+    const volPct = Math.round((typeof s.audioVolume === "number" ? s.audioVolume : 0.9) * 100);
+    const autoOn = s.autoPlayAudio !== false;
     body.innerHTML = `
-      <div class="field-grid" style="margin-bottom:16px">
+      <div class="field-grid" style="margin-bottom:14px">
         <div class="field">
           <label for="accentSelect">Giọng phát âm ưu tiên</label>
           <select id="accentSelect" class="select">
@@ -2248,6 +2550,22 @@ function openSettingsModal(activeTab = "shortcuts") {
           <label for="dailyNewInput">Giới hạn từ mới mỗi ngày (sau lượt đầu)</label>
           <input id="dailyNewInput" class="input" type="number" min="5" max="200" value="${s.dailyNewLimit || 30}" />
         </div>
+      </div>
+
+      <div class="info-box" style="display:flex;flex-direction:column;gap:12px;margin-bottom:16px">
+        <div class="field">
+          <label for="audioVolumeRange">Âm lượng giọng đọc: <strong id="audioVolumeLabel">${volPct}%</strong></label>
+          <div class="settings-volume-row">
+            <span id="settingsVolIcon">${icon(volumeIconName(volPct / 100), 16)}</span>
+            <input id="audioVolumeRange" type="range" min="0" max="100" step="5" value="${volPct}" />
+            <button type="button" class="btn btn-sm" id="testVolumeBtn">${icon("volume", 14)} Nghe thử</button>
+          </div>
+        </div>
+
+        <label class="row-inline" style="cursor:pointer;font-size:14px">
+          <input type="checkbox" id="autoPlayAudioToggle" ${autoOn ? "checked" : ""} />
+          <span><strong>Tự động đọc từ khi sang từ mới</strong> <span style="color:var(--muted);font-size:12.5px">(áp dụng cho Flashcard, Trắc nghiệm Anh→Việt và Luyện nói)</span></span>
+        </label>
       </div>
 
       <div class="row-inline" style="justify-content:space-between;margin-bottom:10px">
@@ -2276,6 +2594,35 @@ function openSettingsModal(activeTab = "shortcuts") {
     body.querySelector("#dailyNewInput").addEventListener("change", (e) => {
       const n = Math.max(5, Math.min(200, Number(e.target.value) || 30));
       updateSettings({ dailyNewLimit: n });
+    });
+    const volSlider = body.querySelector("#audioVolumeRange");
+    const volLabel = body.querySelector("#audioVolumeLabel");
+    const volIconEl = body.querySelector("#settingsVolIcon");
+    volSlider?.addEventListener("input", () => {
+      const pct = Math.max(0, Math.min(100, Number(volSlider.value) || 0));
+      const vol = pct / 100;
+      if (vol > 0) lastNonZeroVolume = vol;
+      setAudioVolume(vol);
+      if (volLabel) volLabel.textContent = `${pct}%`;
+      if (volIconEl) volIconEl.innerHTML = icon(volumeIconName(vol), 16);
+    });
+    volSlider?.addEventListener("change", () => {
+      const vol = Math.max(0, Math.min(100, Number(volSlider.value) || 0)) / 100;
+      updateSettings({ audioVolume: vol });
+    });
+    body.querySelector("#testVolumeBtn")?.addEventListener("click", () => {
+      const accent = body.querySelector("#accentSelect")?.value || "us";
+      const vol = Math.max(0, Math.min(100, Number(volSlider?.value ?? 90))) / 100;
+      if (vol <= 0) {
+        showToast("Âm lượng đang ở 0% — kéo thanh lên để nghe thử.", "info");
+        return;
+      }
+      playSampleVoice(accent, vol);
+    });
+    body.querySelector("#autoPlayAudioToggle")?.addEventListener("change", (e) => {
+      const checked = Boolean(e.target.checked);
+      updateSettings({ autoPlayAudio: checked });
+      showToast(checked ? "Đã bật tự động đọc từ khi sang từ mới." : "Đã tắt tự động đọc từ khi sang từ mới.", "info");
     });
     body.querySelector("#resetKbBtn").addEventListener("click", () => {
       updateSettings({ keybindings: { ...DEFAULT_KEYBINDINGS } });
@@ -2722,7 +3069,18 @@ async function bootstrap() {
   });
 
   applyTheme(getSettings().theme || "fjord");
+  const initVol = typeof getSettings().audioVolume === "number" ? getSettings().audioVolume : 0.9;
+  setAudioVolume(initVol);
+  if (initVol > 0) lastNonZeroVolume = initVol;
+  initAmbient3DScene();
+  initInteractive3DTilt();
   renderDashboard();
+  requestAnimationFrame(updateNavIndicator);
+  let navResizeTimer = null;
+  window.addEventListener("resize", () => {
+    clearTimeout(navResizeTimer);
+    navResizeTimer = setTimeout(updateNavIndicator, 120);
+  });
 
   document.getElementById("brandHomeBtn").addEventListener("click", () => {
     studySession = null;
@@ -2855,6 +3213,7 @@ async function bootstrap() {
     if (cfg.autoSync && (cfg.token || cfg.githubToken)) {
       syncNow().then(() => {
         applyTheme(getSettings().theme || "fjord");
+        setAudioVolume(typeof getSettings().audioVolume === "number" ? getSettings().audioVolume : 0.9);
         if (activeView === "decks") renderDashboard();
         if (activeView === "stats") renderStatsView();
       });
@@ -2866,6 +3225,7 @@ async function bootstrap() {
       if (cfg.autoSync && (cfg.token || cfg.githubToken)) {
         syncNow().then(() => {
           applyTheme(getSettings().theme || "fjord");
+          setAudioVolume(typeof getSettings().audioVolume === "number" ? getSettings().audioVolume : 0.9);
           if (activeView === "decks") renderDashboard();
           if (activeView === "stats") renderStatsView();
         });
@@ -2876,6 +3236,7 @@ async function bootstrap() {
   if (cfg.token || cfg.githubToken) {
     syncNow().then(() => {
       applyTheme(getSettings().theme || "fjord");
+      setAudioVolume(typeof getSettings().audioVolume === "number" ? getSettings().audioVolume : 0.9);
       if (activeView === "decks") renderDashboard();
     });
   }

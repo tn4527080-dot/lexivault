@@ -24,6 +24,7 @@ import { DEFAULT_KEYBINDINGS, rebindAction } from "./keybindings.js";
 import { scorePronunciation } from "./speech.js";
 import { computeAnalytics } from "./stats.js";
 import { runWithRetry } from "./sync.js";
+import { getAudioVolume, setAudioVolume } from "./audio.js";
 
 function assert(cond, message) {
   if (!cond) throw new Error(message);
@@ -261,6 +262,23 @@ export async function runLexiVaultSelfTests() {
       { decks: [{ id: "d_ren", name: "Renamed Deck", description: "new", updatedAt: 25, deletedAt: null }] }
     );
     assert(merged.decks[0].name === "Renamed Deck" && merged.decks[0].description === "new", "Expected renamed deck to win LWW");
+  });
+
+  run("Audio volume clamps cleanly to [0, 1] and merges audio settings via LWW", () => {
+    const orig = getAudioVolume();
+    try {
+      assert(setAudioVolume(-0.3) === 0, "Expected negative volume clamped to 0");
+      assert(setAudioVolume(1.7) === 1, "Expected volume > 1 clamped to 1");
+      assert(Math.abs(setAudioVolume(0.55) - 0.55) < 0.001, "Expected valid volume preserved");
+    } finally {
+      setAudioVolume(orig);
+    }
+    const merged = mergeSnapshots(
+      { settings: { audioVolume: 0.9, autoPlayAudio: true, updatedAt: 10 } },
+      { settings: { audioVolume: 0.4, autoPlayAudio: false, updatedAt: 20 } }
+    );
+    assert(Math.abs(merged.settings.audioVolume - 0.4) < 0.001, "Expected audioVolume LWW merge");
+    assert(merged.settings.autoPlayAudio === false, "Expected autoPlayAudio=false LWW merge");
   });
 
   const allPassed = results.every((r) => r.passed);

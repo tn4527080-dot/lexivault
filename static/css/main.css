@@ -5,14 +5,17 @@
 }
 
 :root {
-  --font-display: "Newsreader", Georgia, "Times New Roman", serif;
-  --font-sans: "Be Vietnam Pro", system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
+  --font-display: "Bricolage Grotesque", "Plus Jakarta Sans", system-ui, sans-serif;
+  --font-sans: "Plus Jakarta Sans", "Be Vietnam Pro", system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
   --font-mono: "JetBrains Mono", ui-monospace, Consolas, monospace;
-  --radius-sm: 10px;
-  --radius-md: 16px;
-  --radius-lg: 22px;
+  --radius-sm: 11px;
+  --radius-md: 17px;
+  --radius-lg: 24px;
   --radius-pill: 999px;
   --ease-tactile: cubic-bezier(0.22, 1, 0.36, 1);
+  --ease-spring: cubic-bezier(0.22, 1.15, 0.36, 1);
+  --ease-enter: cubic-bezier(0.16, 1, 0.3, 1);
+  --ease-exit: cubic-bezier(0.32, 0, 0.67, 0);
 }
 
 html, body {
@@ -25,8 +28,18 @@ html, body {
   background-color: var(--bg-canvas);
   background-image: var(--bg-pattern);
   background-size: var(--bg-pattern-size);
-  line-height: 1.55;
+  line-height: 1.56;
   -webkit-font-smoothing: antialiased;
+  overflow-x: clip;
+}
+
+.ambient-3d-canvas {
+  position: fixed;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  z-index: 0;
+  pointer-events: none;
 }
 
 [hidden] {
@@ -111,13 +124,14 @@ button {
 
 .brand-name {
   font-family: var(--font-display);
-  font-size: 22px;
-  font-weight: 600;
-  letter-spacing: -0.02em;
+  font-size: 23px;
+  font-weight: 700;
+  letter-spacing: -0.03em;
   color: var(--ink);
 }
 
 .main-nav {
+  position: relative;
   display: flex;
   align-items: center;
   gap: 4px;
@@ -125,9 +139,27 @@ button {
   background: var(--surface-subtle);
   border: 1px solid var(--border);
   border-radius: var(--radius-pill);
+  box-shadow: inset 0 2px 5px rgba(19, 30, 44, 0.08), var(--card-highlight);
+}
+
+.nav-indicator {
+  position: absolute;
+  top: 4px;
+  left: 0;
+  height: calc(100% - 8px);
+  width: var(--ind-w, 0px);
+  border-radius: var(--radius-pill);
+  background: linear-gradient(180deg, var(--card-elevated) 0%, var(--card) 100%);
+  box-shadow: 0 2px 0 var(--surface-3d-edge), 0 6px 14px rgba(19, 30, 44, 0.12), inset 0 1px 0 var(--surface-3d-rim);
+  transform: translate3d(var(--ind-x, 4px), 0, 0);
+  transition: transform 360ms var(--ease-spring), width 320ms var(--ease-enter), opacity 180ms ease;
+  pointer-events: none;
+  z-index: 0;
 }
 
 .nav-btn {
+  position: relative;
+  z-index: 1;
   display: inline-flex;
   align-items: center;
   justify-content: center;
@@ -138,19 +170,18 @@ button {
   padding: 7px 14px;
   border-radius: var(--radius-pill);
   font-size: 13.5px;
-  font-weight: 500;
+  font-weight: 600;
   color: var(--muted);
-  transition: background-color 160ms var(--ease-tactile), color 160ms ease, box-shadow 160ms ease;
+  transition: color 180ms ease, transform 140ms var(--ease-tactile);
 }
 
 .nav-btn:hover {
   color: var(--ink);
+  transform: translateY(-1px);
 }
 
 .nav-btn.is-active {
-  background: var(--card);
   color: var(--ink);
-  box-shadow: var(--shadow-sm);
 }
 
 .header-actions {
@@ -200,59 +231,68 @@ button {
   50% { opacity: 0.4; transform: scale(0.85); }
 }
 
-/* Buttons & Keycaps */
+/* Buttons & Keycaps (3D Tactile Extruded Bevels) */
 .btn {
   display: inline-flex;
   align-items: center;
   justify-content: center;
   gap: 7px;
-  min-height: 40px;
+  min-height: 41px;
   padding: 9px 16px;
   border-radius: var(--radius-sm);
   border: 1px solid var(--border);
-  background: var(--card);
+  background: linear-gradient(180deg, var(--card-elevated) 0%, var(--card) 100%);
   color: var(--ink);
   font-size: 13.5px;
-  font-weight: 500;
-  box-shadow: var(--card-highlight);
-  transition: background-color 160ms ease, border-color 160ms ease, transform 110ms var(--ease-tactile), box-shadow 160ms ease;
+  font-weight: 600;
+  box-shadow: 0 3px 0 var(--btn-3d-shadow), 0 6px 14px -4px rgba(19, 30, 44, 0.14), inset 0 1px 0 var(--surface-3d-rim);
+  transition: background-color 160ms ease, border-color 160ms ease, transform 130ms var(--ease-spring), box-shadow 130ms var(--ease-tactile);
 }
 
 .btn:hover:not(:disabled) {
   border-color: var(--border-strong);
-  background: var(--surface);
-  transform: translateY(-1px);
+  transform: translateY(-2px);
+  box-shadow: 0 5px 0 var(--btn-3d-shadow), 0 12px 22px -6px rgba(19, 30, 44, 0.2), inset 0 1px 0 var(--surface-3d-rim);
 }
 
 .btn:active:not(:disabled) {
-  transform: translateY(0);
+  transform: translateY(2px) scale(0.985);
+  box-shadow: 0 1px 0 var(--btn-3d-shadow), 0 2px 6px rgba(19, 30, 44, 0.12), inset 0 1px 0 var(--surface-3d-rim);
 }
 
 .btn:disabled {
   opacity: 0.56;
   cursor: not-allowed;
+  box-shadow: none;
 }
 
 .btn-primary {
-  background: var(--accent);
-  border-color: var(--accent);
+  background: linear-gradient(180deg, color-mix(in srgb, var(--accent) 92%, #fff 8%) 0%, var(--accent) 100%);
+  border-color: color-mix(in srgb, var(--accent) 85%, var(--btn-primary-3d-edge));
   color: var(--accent-ink);
-  box-shadow: 0 4px 12px color-mix(in srgb, var(--accent) 26%, transparent);
+  box-shadow: 0 3px 0 var(--btn-primary-3d-edge), 0 10px 20px -6px color-mix(in srgb, var(--accent) 45%, transparent), inset 0 1px 0 rgba(255, 255, 255, 0.28);
 }
 
 .btn-primary:hover:not(:disabled) {
-  background: var(--accent-hover);
-  border-color: var(--accent-hover);
+  background: linear-gradient(180deg, var(--accent-hover) 0%, var(--accent) 100%);
+  border-color: var(--btn-primary-3d-edge);
+  box-shadow: 0 5px 0 var(--btn-primary-3d-edge), 0 14px 26px -6px color-mix(in srgb, var(--accent) 52%, transparent), inset 0 1px 0 rgba(255, 255, 255, 0.34);
+}
+
+.btn-primary:active:not(:disabled) {
+  box-shadow: 0 1px 0 var(--btn-primary-3d-edge), 0 3px 10px color-mix(in srgb, var(--accent) 32%, transparent), inset 0 1px 0 rgba(255, 255, 255, 0.2);
 }
 
 .btn-soft {
-  background: var(--accent-soft);
-  border-color: transparent;
+  background: linear-gradient(180deg, color-mix(in srgb, var(--accent-soft) 92%, #fff 8%) 0%, var(--accent-soft) 100%);
+  border-color: color-mix(in srgb, var(--accent) 22%, transparent);
   color: var(--accent);
+  box-shadow: 0 3px 0 color-mix(in srgb, var(--accent) 22%, var(--surface-3d-edge)), 0 6px 14px -4px rgba(19, 30, 44, 0.1), inset 0 1px 0 var(--surface-3d-rim);
 }
 
 .btn-soft:hover:not(:disabled) {
   background: color-mix(in srgb, var(--accent-soft) 84%, var(--accent) 16%);
+  box-shadow: 0 5px 0 color-mix(in srgb, var(--accent) 26%, var(--surface-3d-edge)), 0 10px 18px -5px rgba(19, 30, 44, 0.14), inset 0 1px 0 var(--surface-3d-rim);
 }
 
 .btn-danger {
@@ -313,9 +353,73 @@ button {
 
 /* Main container */
 .app-main {
+  position: relative;
+  z-index: 1;
   max-width: 1160px;
   margin: 0 auto;
   padding: 28px 24px 68px;
+}
+
+/* 3D Directional Page Transitions */
+@keyframes viewEnterRight {
+  from {
+    opacity: 0;
+    transform: perspective(1300px) translate3d(38px, 6px, -28px) rotateY(-4deg) scale(0.98);
+  }
+  to {
+    opacity: 1;
+    transform: perspective(1300px) translate3d(0, 0, 0) rotateY(0deg) scale(1);
+  }
+}
+
+@keyframes viewEnterLeft {
+  from {
+    opacity: 0;
+    transform: perspective(1300px) translate3d(-38px, 6px, -28px) rotateY(4deg) scale(0.98);
+  }
+  to {
+    opacity: 1;
+    transform: perspective(1300px) translate3d(0, 0, 0) rotateY(0deg) scale(1);
+  }
+}
+
+@keyframes viewEnterZoom {
+  from {
+    opacity: 0;
+    transform: perspective(1300px) translate3d(0, 22px, -42px) rotateX(4deg) scale(0.955);
+  }
+  to {
+    opacity: 1;
+    transform: perspective(1300px) translate3d(0, 0, 0) rotateX(0deg) scale(1);
+  }
+}
+
+@keyframes staggerLift {
+  from {
+    opacity: 0;
+    transform: perspective(1000px) translate3d(0, 18px, -18px) rotateX(4deg) scale(0.975);
+  }
+  to {
+    opacity: 1;
+    transform: perspective(1000px) translate3d(0, 0, 0) rotateX(0deg) scale(1);
+  }
+}
+
+.view-enter-right {
+  animation: viewEnterRight 380ms var(--ease-enter) both;
+}
+
+.view-enter-left {
+  animation: viewEnterLeft 380ms var(--ease-enter) both;
+}
+
+.view-enter-zoom {
+  animation: viewEnterZoom 400ms var(--ease-spring) both;
+}
+
+.stagger-in {
+  animation: staggerLift 420ms var(--ease-enter) both;
+  animation-delay: calc(min(var(--stagger-i, 0), 7) * 35ms);
 }
 
 .section-head {
@@ -330,10 +434,10 @@ button {
 .page-title {
   margin: 0;
   font-family: var(--font-display);
-  font-size: clamp(28px, 3.8vw, 38px);
-  font-weight: 600;
-  letter-spacing: -0.025em;
-  line-height: 1.15;
+  font-size: clamp(30px, 4vw, 42px);
+  font-weight: 700;
+  letter-spacing: -0.032em;
+  line-height: 1.12;
 }
 
 .page-sub {
@@ -352,15 +456,47 @@ button {
 }
 
 .bento-tile {
-  background: var(--card);
+  position: relative;
+  overflow: hidden;
+  background: linear-gradient(180deg, var(--card-elevated) 0%, var(--card) 100%);
   border: 1px solid var(--border);
   border-radius: var(--radius-lg);
   padding: 18px 20px;
-  box-shadow: var(--shadow-sm), var(--card-highlight);
+  box-shadow: var(--shadow-3d-card);
   display: flex;
   flex-direction: column;
   justify-content: space-between;
   gap: 12px;
+  transform: perspective(1050px) rotateX(var(--tilt-x, 0deg)) rotateY(var(--tilt-y, 0deg)) translateY(var(--lift-y, 0px));
+  transition: transform 320ms var(--ease-spring), box-shadow 220ms var(--ease-tactile), border-color 180ms ease;
+  will-change: transform;
+}
+
+.bento-tile::after,
+.deck-card::after,
+.game-tile::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  border-radius: inherit;
+  background: radial-gradient(circle 240px at var(--glare-x, 50%) var(--glare-y, 0%), var(--glare-tint), transparent 68%);
+  opacity: 0;
+  pointer-events: none;
+  transition: opacity 220ms ease;
+}
+
+.bento-tile.is-tilting,
+.deck-card.is-tilting,
+.game-tile.is-tilting {
+  transition: transform 70ms linear, box-shadow 180ms ease, border-color 180ms ease;
+  box-shadow: var(--shadow-3d-float);
+  --lift-y: -4px;
+}
+
+.bento-tile.is-tilting::after,
+.deck-card.is-tilting::after,
+.game-tile.is-tilting::after {
+  opacity: 1;
 }
 
 .bento-hero {
@@ -381,10 +517,10 @@ button {
 
 .stat-value {
   font-family: var(--font-display);
-  font-size: 34px;
-  font-weight: 600;
+  font-size: 36px;
+  font-weight: 700;
   line-height: 1.05;
-  letter-spacing: -0.02em;
+  letter-spacing: -0.03em;
   color: var(--ink);
 }
 
@@ -456,20 +592,24 @@ button {
 }
 
 .deck-card {
+  position: relative;
+  overflow: hidden;
   display: flex;
   flex-direction: column;
   gap: 14px;
   padding: 20px;
-  background: var(--card);
+  background: linear-gradient(175deg, var(--card-elevated) 0%, var(--card) 100%);
   border: 1px solid var(--border);
   border-radius: var(--radius-lg);
-  box-shadow: var(--shadow-sm), var(--card-highlight);
-  transition: transform 180ms var(--ease-tactile), box-shadow 180ms ease, border-color 180ms ease;
+  box-shadow: var(--shadow-3d-card);
+  transform: perspective(1050px) rotateX(var(--tilt-x, 0deg)) rotateY(var(--tilt-y, 0deg)) translateY(var(--lift-y, 0px));
+  transition: transform 320ms var(--ease-spring), box-shadow 220ms var(--ease-tactile), border-color 180ms ease;
+  will-change: transform;
 }
 
 .deck-card:hover {
-  transform: translateY(-2px);
-  box-shadow: var(--shadow-hover), var(--card-highlight);
+  --lift-y: -4px;
+  box-shadow: var(--shadow-3d-float);
   border-color: var(--border-strong);
 }
 
@@ -483,10 +623,10 @@ button {
 .deck-title {
   margin: 0;
   font-family: var(--font-display);
-  font-size: 22px;
-  font-weight: 600;
-  letter-spacing: -0.015em;
-  line-height: 1.25;
+  font-size: 22.5px;
+  font-weight: 700;
+  letter-spacing: -0.022em;
+  line-height: 1.24;
 }
 
 .deck-desc {
@@ -592,9 +732,20 @@ button {
   background: var(--surface);
   color: var(--ink-secondary);
   font-size: 12px;
-  font-weight: 500;
+  font-weight: 600;
   white-space: nowrap;
-  transition: border-color 140ms ease, background-color 140ms ease, color 140ms ease;
+  box-shadow: 0 2px 0 var(--surface-3d-edge), inset 0 1px 0 var(--surface-3d-rim);
+  transition: border-color 140ms ease, background-color 140ms ease, color 140ms ease, transform 120ms var(--ease-spring), box-shadow 120ms ease;
+}
+
+.mode-pill-btn:hover:not(:disabled) {
+  transform: translateY(-1px);
+  box-shadow: 0 3px 0 color-mix(in srgb, var(--accent) 28%, var(--surface-3d-edge)), inset 0 1px 0 var(--surface-3d-rim);
+}
+
+.mode-pill-btn:active:not(:disabled) {
+  transform: translateY(1px);
+  box-shadow: 0 1px 0 var(--surface-3d-edge);
 }
 
 .mode-pill-btn:hover:not(:disabled) {
@@ -682,23 +833,159 @@ button {
   flex-wrap: wrap;
 }
 
-/* Flashcard 3D flip stage */
+/* Study Audio Quick Controls Bar */
+.study-audio-toolbar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  margin-bottom: 16px;
+  padding: 9px 14px;
+  border-radius: var(--radius-md);
+  background: color-mix(in srgb, var(--card) 86%, transparent);
+  backdrop-filter: blur(10px);
+  border: 1px solid var(--border);
+  box-shadow: 0 3px 0 var(--surface-3d-edge), var(--shadow-sm), inset 0 1px 0 var(--surface-3d-rim);
+  flex-wrap: wrap;
+}
+
+.toggle-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  min-height: 34px;
+  padding: 5px 12px;
+  border-radius: var(--radius-pill);
+  border: 1px solid var(--border);
+  background: var(--surface);
+  color: var(--muted);
+  font-size: 12.5px;
+  font-weight: 600;
+  transition: background-color 160ms ease, border-color 160ms ease, color 160ms ease, transform 120ms var(--ease-spring);
+}
+
+.toggle-pill:hover {
+  transform: translateY(-1px);
+  border-color: var(--border-strong);
+}
+
+.toggle-pill.is-on {
+  background: var(--accent-soft);
+  border-color: color-mix(in srgb, var(--accent) 42%, transparent);
+  color: var(--accent);
+}
+
+.volume-inline-group {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.volume-mute-btn {
+  display: grid;
+  place-items: center;
+  width: 32px;
+  height: 32px;
+  border-radius: 50%;
+  border: 1px solid var(--border);
+  background: var(--surface);
+  color: var(--ink-secondary);
+  transition: border-color 140ms ease, color 140ms ease, transform 120ms var(--ease-spring);
+}
+
+.volume-mute-btn:hover {
+  border-color: var(--accent);
+  color: var(--accent);
+  transform: scale(1.06);
+}
+
+.volume-slider-inline {
+  width: 112px;
+  accent-color: var(--accent);
+  cursor: pointer;
+}
+
+.volume-pct-badge {
+  min-width: 38px;
+  text-align: right;
+  font-family: var(--font-mono);
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--ink-secondary);
+}
+
+.settings-volume-row {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+
+.settings-volume-row input[type="range"] {
+  flex: 1;
+  accent-color: var(--accent);
+}
+
+/* True 3D Flashcard Flip Stage + Physical Deck Stack */
 .card-stage {
-  perspective: 1400px;
-  margin-bottom: 18px;
+  position: relative;
+  perspective: 1700px;
+  transform-style: preserve-3d;
+  margin-bottom: 22px;
+  padding-bottom: 16px;
+}
+
+.card-stack-layer {
+  position: absolute;
+  inset: 0 0 16px 0;
+  border-radius: var(--radius-lg);
+  background: linear-gradient(180deg, var(--card) 0%, var(--surface) 100%);
+  border: 1px solid var(--border);
+  pointer-events: none;
+  transition: transform 340ms var(--ease-spring), opacity 260ms ease;
+}
+
+.card-stack-layer.is-back-1 {
+  z-index: 0;
+  opacity: 0.92;
+  transform: translate3d(0, 10px, -24px) scale(0.965);
+  box-shadow: 0 4px 0 var(--surface-3d-edge), 0 14px 28px rgba(19, 30, 44, 0.08);
+}
+
+.card-stack-layer.is-back-2 {
+  z-index: -1;
+  opacity: 0.72;
+  transform: translate3d(0, 19px, -48px) scale(0.93);
+  box-shadow: 0 4px 0 var(--surface-3d-edge);
+}
+
+.card-stack-layer.is-back-1.is-promoting {
+  transform: translate3d(0, 0, 0) scale(1);
+  opacity: 1;
+}
+
+.card-stack-layer.is-back-2.is-promoting {
+  transform: translate3d(0, 10px, -24px) scale(0.965);
+  opacity: 0.92;
+}
+
+.active-card-wrapper {
+  position: relative;
+  z-index: 2;
+  transform-style: preserve-3d;
 }
 
 .flashcard {
   position: relative;
-  min-height: 410px;
+  min-height: 416px;
   width: 100%;
   transform-style: preserve-3d;
-  transition: transform 420ms var(--ease-tactile);
+  transition: transform 580ms var(--ease-spring);
+  will-change: transform;
   cursor: pointer;
 }
 
 .flashcard.is-flipped {
-  transform: rotateY(180deg);
+  transform: rotateY(180deg) translateZ(6px);
 }
 
 .card-face {
@@ -713,19 +1000,130 @@ button {
   text-align: center;
   gap: 12px;
   padding: 28px 30px;
-  background: var(--card-elevated);
+  background: linear-gradient(170deg, var(--card-elevated) 0%, var(--card) 100%);
   border: 1px solid var(--border);
   border-radius: var(--radius-lg);
-  box-shadow: var(--shadow-card), var(--card-highlight);
+  box-shadow: var(--shadow-3d-card);
   overflow-y: auto;
+  overflow-x: hidden;
+}
+
+.card-face::before {
+  content: "";
+  position: absolute;
+  inset: 0;
+  background: linear-gradient(115deg, transparent 30%, rgba(255, 255, 255, 0.34) 48%, transparent 64%);
+  transform: translateX(-120%);
+  pointer-events: none;
+  z-index: 1;
+}
+
+[data-theme="midnight"] .card-face::before,
+[data-theme="obsidian"] .card-face::before {
+  background: linear-gradient(115deg, transparent 30%, rgba(255, 255, 255, 0.12) 48%, transparent 64%);
+}
+
+.flashcard.is-flipping .card-face::before {
+  animation: cardSheenSweep 560ms var(--ease-enter);
+}
+
+@keyframes cardSheenSweep {
+  from { transform: translateX(-120%); }
+  to { transform: translateX(120%); }
+}
+
+.card-front {
+  transform: rotateY(0deg) translateZ(1px);
 }
 
 .card-back {
-  transform: rotateY(180deg);
+  transform: rotateY(180deg) translateZ(1px);
   justify-content: flex-start;
   padding-top: 24px;
   padding-bottom: 24px;
 }
+
+/* Directional 3D Card-Exit & Card-Enter Animations */
+@keyframes cardExitAgain {
+  to {
+    opacity: 0;
+    transform: translate3d(-110px, 18px, -30px) rotateZ(-9deg) rotateY(-12deg) scale(0.92);
+    filter: drop-shadow(0 0 18px color-mix(in srgb, var(--rating-again) 40%, transparent));
+  }
+}
+
+@keyframes cardExitHard {
+  to {
+    opacity: 0;
+    transform: translate3d(-72px, -32px, -26px) rotateZ(-5deg) rotateX(8deg) scale(0.93);
+    filter: drop-shadow(0 0 18px color-mix(in srgb, var(--rating-hard) 36%, transparent));
+  }
+}
+
+@keyframes cardExitGood {
+  to {
+    opacity: 0;
+    transform: translate3d(115px, 10px, -24px) rotateZ(7deg) rotateY(14deg) scale(0.93);
+    filter: drop-shadow(0 0 18px color-mix(in srgb, var(--rating-good) 38%, transparent));
+  }
+}
+
+@keyframes cardExitEasy {
+  to {
+    opacity: 0;
+    transform: translate3d(130px, -54px, -20px) rotateZ(10deg) rotateY(18deg) scale(0.9);
+    filter: drop-shadow(0 0 20px color-mix(in srgb, var(--rating-easy) 42%, transparent));
+  }
+}
+
+@keyframes cardExitNext {
+  to {
+    opacity: 0;
+    transform: translate3d(-85px, 0, -34px) rotateY(10deg) scale(0.94);
+  }
+}
+
+@keyframes cardEnterNext {
+  from {
+    opacity: 0.35;
+    transform: translate3d(0, 22px, -36px) scale(0.945) rotateX(4deg);
+  }
+  to {
+    opacity: 1;
+    transform: translate3d(0, 0, 0) scale(1) rotateX(0deg);
+  }
+}
+
+@keyframes cardEnterUndo {
+  from {
+    opacity: 0.25;
+    transform: translate3d(-78px, 6px, 12px) rotateZ(-5deg) scale(0.96);
+  }
+  to {
+    opacity: 1;
+    transform: translate3d(0, 0, 0) rotateZ(0deg) scale(1);
+  }
+}
+
+@keyframes ratingBarRise {
+  from {
+    opacity: 0;
+    transform: translate3d(0, 14px, 0) scale(0.97);
+  }
+  to {
+    opacity: 1;
+    transform: translate3d(0, 0, 0) scale(1);
+  }
+}
+
+.card-exit-again { animation: cardExitAgain 220ms var(--ease-exit) forwards; pointer-events: none; }
+.card-exit-hard { animation: cardExitHard 220ms var(--ease-exit) forwards; pointer-events: none; }
+.card-exit-good { animation: cardExitGood 220ms var(--ease-exit) forwards; pointer-events: none; }
+.card-exit-easy { animation: cardExitEasy 220ms var(--ease-exit) forwards; pointer-events: none; }
+.card-exit-next { animation: cardExitNext 210ms var(--ease-exit) forwards; pointer-events: none; }
+.card-enter-next { animation: cardEnterNext 320ms var(--ease-spring) both; }
+.card-enter-undo { animation: cardEnterUndo 320ms var(--ease-spring) both; }
+.rating-bar-enter { animation: ratingBarRise 260ms var(--ease-spring) both; }
 
 .card-badge-row {
   display: flex;
@@ -761,10 +1159,10 @@ button {
 .headword {
   margin: 0;
   font-family: var(--font-display);
-  font-size: clamp(38px, 5.8vw, 54px);
-  font-weight: 600;
-  letter-spacing: -0.025em;
-  line-height: 1.08;
+  font-size: clamp(40px, 6vw, 56px);
+  font-weight: 700;
+  letter-spacing: -0.032em;
+  line-height: 1.06;
   color: var(--ink);
 }
 
@@ -945,27 +1343,37 @@ button {
   flex-direction: column;
   align-items: center;
   gap: 4px;
-  min-height: 76px;
+  min-height: 78px;
   padding: 12px 10px;
   border-radius: var(--radius-md);
   border: 1px solid var(--border);
   background: var(--card);
-  transition: transform 120ms var(--ease-tactile), border-color 140ms ease;
+  box-shadow: 0 4px 0 var(--surface-3d-edge), 0 8px 18px -6px rgba(19, 30, 44, 0.14), inset 0 1px 0 var(--surface-3d-rim);
+  transition: transform 130ms var(--ease-spring), border-color 140ms ease, box-shadow 130ms ease;
 }
 
-.rate-btn:hover { transform: translateY(-2px); }
-.rate-interval { font-family: var(--font-mono); font-size: 12px; color: var(--muted); }
-.rate-label { font-size: 15px; font-weight: 600; }
+.rate-btn:hover {
+  transform: translateY(-3px);
+  box-shadow: 0 6px 0 var(--surface-3d-edge), 0 14px 24px -6px rgba(19, 30, 44, 0.2), inset 0 1px 0 var(--surface-3d-rim);
+}
 
-.rate-btn[data-rating="1"] { background: var(--rating-again-bg); border-color: color-mix(in srgb, var(--rating-again) 35%, transparent); }
+.rate-btn:active {
+  transform: translateY(2px) scale(0.985);
+  box-shadow: 0 1px 0 var(--surface-3d-edge), 0 3px 8px rgba(19, 30, 44, 0.12);
+}
+
+.rate-interval { font-family: var(--font-mono); font-size: 12px; color: var(--muted); }
+.rate-label { font-size: 15px; font-weight: 700; }
+
+.rate-btn[data-rating="1"] { background: var(--rating-again-bg); border-color: color-mix(in srgb, var(--rating-again) 38%, transparent); box-shadow: 0 4px 0 color-mix(in srgb, var(--rating-again) 28%, var(--surface-3d-edge)), 0 8px 16px -6px rgba(19, 30, 44, 0.12), inset 0 1px 0 var(--surface-3d-rim); }
 .rate-btn[data-rating="1"] .rate-label { color: var(--rating-again); }
-.rate-btn[data-rating="2"] { background: var(--rating-hard-bg); border-color: color-mix(in srgb, var(--rating-hard) 35%, transparent); }
+.rate-btn[data-rating="2"] { background: var(--rating-hard-bg); border-color: color-mix(in srgb, var(--rating-hard) 38%, transparent); box-shadow: 0 4px 0 color-mix(in srgb, var(--rating-hard) 28%, var(--surface-3d-edge)), 0 8px 16px -6px rgba(19, 30, 44, 0.12), inset 0 1px 0 var(--surface-3d-rim); }
 .rate-btn[data-rating="2"] .rate-label { color: var(--rating-hard); }
-.rate-btn[data-rating="3"] { background: var(--rating-good-bg); border-color: color-mix(in srgb, var(--rating-good) 35%, transparent); }
+.rate-btn[data-rating="3"] { background: var(--rating-good-bg); border-color: color-mix(in srgb, var(--rating-good) 38%, transparent); box-shadow: 0 4px 0 color-mix(in srgb, var(--rating-good) 28%, var(--surface-3d-edge)), 0 8px 16px -6px rgba(19, 30, 44, 0.12), inset 0 1px 0 var(--surface-3d-rim); }
 .rate-btn[data-rating="3"] .rate-label { color: var(--rating-good); }
-.rate-btn[data-rating="4"] { background: var(--rating-easy-bg); border-color: color-mix(in srgb, var(--rating-easy) 35%, transparent); }
+.rate-btn[data-rating="4"] { background: var(--rating-easy-bg); border-color: color-mix(in srgb, var(--rating-easy) 38%, transparent); box-shadow: 0 4px 0 color-mix(in srgb, var(--rating-easy) 28%, var(--surface-3d-edge)), 0 8px 16px -6px rgba(19, 30, 44, 0.12), inset 0 1px 0 var(--surface-3d-rim); }
 .rate-btn[data-rating="4"] .rate-label { color: var(--rating-easy); }
-.rate-btn.is-recommended { box-shadow: 0 0 0 2px var(--accent); }
+.rate-btn.is-recommended { outline: 2px solid var(--accent); outline-offset: 2px; }
 
 .flip-action-row {
   display: flex;
@@ -980,10 +1388,10 @@ button {
   text-align: center;
   gap: 15px;
   padding: 32px 28px;
-  background: var(--card-elevated);
+  background: linear-gradient(170deg, var(--card-elevated) 0%, var(--card) 100%);
   border: 1px solid var(--border);
   border-radius: var(--radius-lg);
-  box-shadow: var(--shadow-card), var(--card-highlight);
+  box-shadow: var(--shadow-3d-card);
   margin-bottom: 18px;
 }
 
@@ -1265,27 +1673,34 @@ button {
 }
 
 .game-tile {
+  position: relative;
+  overflow: hidden;
   display: flex;
   flex-direction: column;
   gap: 10px;
   padding: 22px;
-  background: var(--card);
+  background: linear-gradient(175deg, var(--card-elevated) 0%, var(--card) 100%);
   border: 1px solid var(--border);
   border-radius: var(--radius-lg);
-  box-shadow: var(--shadow-sm), var(--card-highlight);
+  box-shadow: var(--shadow-3d-card);
   text-align: left;
-  transition: transform 180ms var(--ease-tactile), box-shadow 180ms ease;
+  transform: perspective(1050px) rotateX(var(--tilt-x, 0deg)) rotateY(var(--tilt-y, 0deg)) translateY(var(--lift-y, 0px));
+  transition: transform 320ms var(--ease-spring), box-shadow 220ms var(--ease-tactile), border-color 180ms ease;
+  will-change: transform;
 }
 
 .game-tile:hover {
-  transform: translateY(-2px);
-  box-shadow: var(--shadow-hover);
+  --lift-y: -4px;
+  box-shadow: var(--shadow-3d-float);
+  border-color: var(--border-strong);
 }
 
 .game-tile h3 {
   margin: 0;
   font-family: var(--font-display);
-  font-size: 22px;
+  font-size: 22.5px;
+  font-weight: 700;
+  letter-spacing: -0.02em;
 }
 
 .game-tile p {
@@ -1717,16 +2132,28 @@ tr:last-child td { border-bottom: 0; }
   backdrop-filter: blur(5px);
 }
 
+@keyframes modalPopIn {
+  from {
+    opacity: 0;
+    transform: perspective(1100px) translate3d(0, 18px, -28px) rotateX(5deg) scale(0.95);
+  }
+  to {
+    opacity: 1;
+    transform: perspective(1100px) translate3d(0, 0, 0) rotateX(0deg) scale(1);
+  }
+}
+
 .modal-card {
   width: 100%;
   max-width: 680px;
   max-height: 88vh;
   overflow-y: auto;
-  background: var(--card-elevated);
+  background: linear-gradient(175deg, var(--card-elevated) 0%, var(--card) 100%);
   border: 1px solid var(--border);
   border-radius: var(--radius-lg);
-  box-shadow: var(--shadow-card);
+  box-shadow: var(--shadow-3d-float);
   padding: 22px 24px;
+  animation: modalPopIn 280ms var(--ease-spring) both;
 }
 
 .modal-head {
@@ -1873,11 +2300,29 @@ tr:last-child td { border-bottom: 0; }
   .card-face { padding: 24px 18px; }
   .typing-form { flex-direction: column; }
   .forecast-bars { gap: 2px; height: 155px; }
+  .nav-btn {
+    flex-direction: column;
+    gap: 3px;
+    padding: 7px 4px;
+    font-size: 10.5px;
+    line-height: 1.15;
+    white-space: nowrap;
+  }
+  .study-audio-toolbar {
+    justify-content: center;
+  }
 }
 
 @media (prefers-reduced-motion: reduce) {
   *, *::before, *::after {
     transition-duration: 0.01ms !important;
     animation-duration: 0.01ms !important;
+    animation-delay: 0ms !important;
+  }
+  .bento-tile, .deck-card, .game-tile {
+    transform: none !important;
+  }
+  .card-stack-layer {
+    display: none;
   }
 }

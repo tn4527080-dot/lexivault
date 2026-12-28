@@ -357,6 +357,7 @@ class LexiVaultBackendTests(unittest.TestCase):
             "static/sw.js",
             "static/manifest.webmanifest",
             "static/icon.svg",
+            "static/js/scene3d.js",
         ):
             self.assertIn(required, files, f"Missing deploy file: {required}")
         for rel_path in files:
@@ -490,6 +491,19 @@ class LexiVaultBackendTests(unittest.TestCase):
         self.assertTrue(res["ok"])
         self.assertEqual(res["username"], "recover_user")
         self.assertEqual(restore_calls, 1)
+
+    def test_merge_preserves_audio_volume_and_autoplay_settings(self) -> None:
+        older = {"settings": {"audioVolume": 0.9, "autoPlayAudio": True, "updatedAt": 10}}
+        newer = {"settings": {"audioVolume": 0.35, "autoPlayAudio": False, "updatedAt": 25}}
+        merged = server.merge_snapshots(older, newer)
+        self.assertAlmostEqual(merged["settings"]["audioVolume"], 0.35)
+        self.assertFalse(merged["settings"]["autoPlayAudio"])
+
+        # Clamp out-of-range volume values cleanly
+        clamped = server.merge_snapshots({}, {"settings": {"audioVolume": 2.4, "updatedAt": 30}})
+        self.assertAlmostEqual(clamped["settings"]["audioVolume"], 1.0)
+        clamped_low = server.merge_snapshots({}, {"settings": {"audioVolume": -0.5, "updatedAt": 30}})
+        self.assertAlmostEqual(clamped_low["settings"]["audioVolume"], 0.0)
 
 
 if __name__ == "__main__":

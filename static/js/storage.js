@@ -43,6 +43,7 @@ export function defaultSettings() {
   return {
     theme: "fjord",
     audioAccent: "us",
+    audioVolume: 0.9,
     autoPlayAudio: true,
     desiredRetention: 0.9,
     dailyNewLimit: 30,
@@ -138,10 +139,14 @@ export function mergeSnapshots(a, b) {
     match: Math.max(safeNum(hsA.match), safeNum(hsB.match)),
     scramble: Math.max(safeNum(hsA.scramble), safeNum(hsB.scramble)),
   };
+  const rawVol = winnerSet.audioVolume ?? loserSet.audioVolume ?? 0.9;
+  const audioVolume = Math.max(0, Math.min(1, safeNum(rawVol, 0.9)));
   const settings = {
     ...defaultSettings(),
     ...loserSet,
     ...winnerSet,
+    audioVolume,
+    autoPlayAudio: (winnerSet.autoPlayAudio ?? loserSet.autoPlayAudio) !== false,
     fsrsWeights: normalizeWeights(winnerSet.fsrsWeights || loserSet.fsrsWeights),
     learningSteps: normalizeSteps(winnerSet.learningSteps || loserSet.learningSteps, LEARNING_STEPS_MIN),
     relearningSteps: normalizeSteps(winnerSet.relearningSteps || loserSet.relearningSteps, RELEARNING_STEPS_MIN),

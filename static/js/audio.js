@@ -4,6 +4,29 @@
 
 const audioCache = new Map();
 let activeAudio = null;
+let currentVolume = 0.9;
+
+function clampVolume(value) {
+  const num = Number(value);
+  if (!Number.isFinite(num)) return 0.9;
+  return Math.max(0, Math.min(1, num));
+}
+
+export function setAudioVolume(volume) {
+  currentVolume = clampVolume(volume);
+  if (activeAudio) {
+    try {
+      activeAudio.volume = currentVolume;
+    } catch {
+      // Ignore volume assignment errors.
+    }
+  }
+  return currentVolume;
+}
+
+export function getAudioVolume() {
+  return currentVolume;
+}
 
 function isHttpServerOrigin() {
   return window.location.protocol === "http:" || window.location.protocol === "https:";
@@ -45,7 +68,7 @@ export function preloadCardAudio(card, accent = "us") {
   }
 }
 
-function playSingleUrl(url, rate = 1.0) {
+function playSingleUrl(url, rate = 1.0, volume = currentVolume) {
   return new Promise((resolve, reject) => {
     let audio = audioCache.get(url);
     if (!audio) {
@@ -58,6 +81,7 @@ function playSingleUrl(url, rate = 1.0) {
     try {
       audio.currentTime = 0;
       audio.playbackRate = rate;
+      audio.volume = clampVolume(volume);
     } catch {
       // Ignore if metadata not loaded yet.
     }
@@ -86,13 +110,16 @@ function playSingleUrl(url, rate = 1.0) {
   });
 }
 
-function speakFallback(word, accent = "us", rate = 1.0) {
+function speakFallback(word, accent = "us", rate = 1.0, volume = currentVolume) {
   if (!word || typeof window.speechSynthesis === "undefined") return false;
+  const vol = clampVolume(volume);
   try {
     window.speechSynthesis.cancel();
+    if (vol <= 0) return true;
     const utt = new SpeechSynthesisUtterance(word);
     utt.lang = accent === "uk" ? "en-GB" : "en-US";
     utt.rate = rate < 1 ? 0.68 : 0.94;
+    utt.volume = vol;
     window.speechSynthesis.speak(utt);
     return true;
   } catch {
@@ -100,7 +127,7 @@ function speakFallback(word, accent = "us", rate = 1.0) {
   }
 }
 
-export async function playWordAudio(card, accent = "us", rate = 1.0) {
+export async function playWordAudio(card, accent = "us", rate = 1.0, volume = null) {
   if (!card) return "none";
   if (activeAudio) {
     try {
@@ -109,17 +136,28 @@ export async function playWordAudio(card, accent = "us", rate = 1.0) {
       // Ignore.
     }
   }
+  const vol = volume === null || volume === undefined ? currentVolume : clampVolume(volume);
+  if (vol <= 0) {
+    if (typeof window.speechSynthesis !== "undefined") {
+      try {
+        window.speechSynthesis.cancel();
+      } catch {
+        // Ignore.
+      }
+    }
+    return "muted";
+  }
 
   const urls = getCandidateUrls(card, accent);
   for (const url of urls) {
     try {
-      await playSingleUrl(url, rate);
+      await playSingleUrl(url, rate, vol);
       return "direct";
     } catch {
       if (isHttpServerOrigin() && url.startsWith("https://")) {
         const proxyUrl = `/api/audio-proxy?url=${encodeURIComponent(url)}`;
         try {
-          await playSingleUrl(proxyUrl, rate);
+          await playSingleUrl(proxyUrl, rate, vol);
           return "proxy";
         } catch {
           // Continue to next candidate or Web Speech fallback.
@@ -128,5 +166,14 @@ export async function playWordAudio(card, accent = "us", rate = 1.0) {
     }
   }
 
-  return speakFallback(card.word, accent, rate) ? "speech" : "none";
+  return speakFallback(card.word, accent, rate, vol) ? "speech" : "none";
+}
+
+export function playSampleVoice(accent = "us", volume = null) {
+  const sampleCard = {
+    word: "Serendipity",
+    audioUk: "https://www.oxfordlearnersdictionaries.com/media/english/uk_pron/s/ser/seren/serendipity__gb_1.mp3",
+    audioUs: "https://www.oxfordlearnersdictionaries.com/media/english/us_pron/s/ser/seren/serendipity__us_1.mp3",
+  };
+  return playWordAudio(sampleCard, accent, 1.0, volume);
 }
