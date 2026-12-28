@@ -1,11 +1,15 @@
 /**
- * Offline-ready Ambient 3D Spatial Canvas + Interactive Pointer-Tracked 3D Tilt.
- * Zero external dependencies, theme-aware, DPR capped at 2, pauses when hidden
- * or when prefers-reduced-motion is enabled.
+ * Editorial 3D Atelier Backdrop & Radial Burst Particle Engine.
+ * - Calm, museum-grade studio lighting domes + gentle parallax + faint halo arc
+ *   + delicate drifting starlight motes & 4-point sparkles (replaces spinning boxes).
+ * - Interactive radial burst: 3D-tumbling foil/petal shards + twinkling sparkles
+ *   + expanding luminous halo ring on page switches, card flips, and card advances.
+ * - Zero external dependencies, DPR capped at 2, pauses when hidden / reduced-motion.
  */
 
 let ambientCleanup = null;
 let paletteRefreshFn = null;
+let burstTriggerFn = null;
 let tiltInitialized = false;
 
 function parseCssColor(raw, fallback = [26, 86, 148]) {
@@ -28,7 +32,7 @@ function parseCssColor(raw, fallback = [26, 86, 148]) {
 }
 
 function rgba([r, g, b], a) {
-  return `rgba(${r}, ${g}, ${b}, ${a})`;
+  return `rgba(${r}, ${g}, ${b}, ${Math.max(0, Math.min(1, a)).toFixed(4)})`;
 }
 
 function isDarkTheme() {
@@ -38,67 +42,72 @@ function isDarkTheme() {
   return theme === "midnight" || theme === "obsidian";
 }
 
-function rotatePoint(p, rx, ry, rz) {
-  let { x, y, z } = p;
-  // Rotate X
-  const cx = Math.cos(rx);
-  const sx = Math.sin(rx);
-  let y1 = y * cx - z * sx;
-  let z1 = y * sx + z * cx;
-  y = y1;
-  z = z1;
-  // Rotate Y
-  const cy = Math.cos(ry);
-  const sy = Math.sin(ry);
-  let x2 = x * cy + z * sy;
-  let z2 = -x * sy + z * cy;
-  x = x2;
-  z = z2;
-  // Rotate Z
-  const cz = Math.cos(rz);
-  const sz = Math.sin(rz);
-  const x3 = x * cz - y * sz;
-  const y3 = x * sz + y * cz;
-  return { x: x3, y: y3, z };
-}
-
-function createSlabGeometry(w, h, d) {
-  const hw = w / 2;
-  const hh = h / 2;
-  const hd = d / 2;
-  const verts = [
-    { x: -hw, y: -hh, z: -hd },
-    { x: hw, y: -hh, z: -hd },
-    { x: hw, y: hh, z: -hd },
-    { x: -hw, y: hh, z: -hd },
-    { x: -hw, y: -hh, z: hd },
-    { x: hw, y: -hh, z: hd },
-    { x: hw, y: hh, z: hd },
-    { x: -hw, y: hh, z: hd },
-  ];
-  // 6 quads ordered counter-clockwise facing outward
-  const faces = [
-    [4, 5, 6, 7], // front
-    [1, 0, 3, 2], // back
-    [5, 1, 2, 6], // right
-    [0, 4, 7, 3], // left
-    [0, 1, 5, 4], // top
-    [7, 6, 2, 3], // bottom
-  ];
-  return { verts, faces };
-}
-
-function createRingPoints(radius, segments = 24) {
-  const pts = [];
-  for (let i = 0; i < segments; i++) {
-    const a = (i / segments) * Math.PI * 2;
-    pts.push({ x: Math.cos(a) * radius, y: Math.sin(a) * radius, z: 0 });
+function drawFourPointStar(ctx, x, y, outerR, rot, fillStyle, alpha) {
+  if (alpha <= 0.01 || outerR <= 0.2) return;
+  const innerR = outerR * 0.24;
+  ctx.save();
+  ctx.translate(x, y);
+  ctx.rotate(rot);
+  ctx.beginPath();
+  for (let i = 0; i < 8; i++) {
+    const r = i % 2 === 0 ? outerR : innerR;
+    const angle = (i * Math.PI) / 4;
+    const px = Math.cos(angle) * r;
+    const py = Math.sin(angle) * r;
+    if (i === 0) ctx.moveTo(px, py);
+    else ctx.lineTo(px, py);
   }
-  return pts;
+  ctx.closePath();
+  ctx.fillStyle = fillStyle;
+  ctx.globalAlpha = Math.max(0, Math.min(1, alpha));
+  ctx.fill();
+  ctx.restore();
+}
+
+function drawPetalShard(ctx, p, colorRgb, alpha) {
+  if (alpha <= 0.01) return;
+  const scaleX = Math.cos(p.ry);
+  const scaleY = 0.55 + 0.45 * Math.abs(Math.cos(p.rx));
+  const glint = 0.6 + 0.4 * Math.abs(Math.cos(p.rx) * Math.cos(p.ry));
+  const w = p.size * (0.55 + 0.45 * Math.abs(scaleX));
+  const h = p.size * 1.45 * scaleY;
+
+  ctx.save();
+  ctx.translate(p.x, p.y);
+  ctx.rotate(p.rz);
+  ctx.scale(scaleX >= 0 ? 1 : -1, 1);
+
+  if (p.shape === "petal") {
+    ctx.beginPath();
+    ctx.moveTo(0, -h * 0.55);
+    ctx.bezierCurveTo(w * 0.72, -h * 0.35, w * 0.68, h * 0.32, 0, h * 0.58);
+    ctx.bezierCurveTo(-w * 0.68, h * 0.32, -w * 0.72, -h * 0.35, 0, -h * 0.55);
+    ctx.closePath();
+  } else {
+    ctx.beginPath();
+    ctx.moveTo(0, -h * 0.56);
+    ctx.lineTo(w * 0.52, 0);
+    ctx.lineTo(0, h * 0.56);
+    ctx.lineTo(-w * 0.52, 0);
+    ctx.closePath();
+  }
+
+  const r = Math.min(255, Math.round(colorRgb[0] + (255 - colorRgb[0]) * (glint - 0.6) * 0.9));
+  const g = Math.min(255, Math.round(colorRgb[1] + (255 - colorRgb[1]) * (glint - 0.6) * 0.9));
+  const b = Math.min(255, Math.round(colorRgb[2] + (255 - colorRgb[2]) * (glint - 0.6) * 0.9));
+  ctx.fillStyle = rgba([r, g, b], alpha * (0.65 + 0.35 * glint));
+  ctx.fill();
+  ctx.restore();
 }
 
 export function refreshAmbientTheme() {
   if (typeof paletteRefreshFn === "function") paletteRefreshFn();
+}
+
+export function triggerBurst(x, y, options = {}) {
+  if (typeof burstTriggerFn === "function") {
+    burstTriggerFn(x, y, options);
+  }
 }
 
 export function initAmbient3DScene() {
@@ -115,6 +124,7 @@ export function initAmbient3DScene() {
   let height = 0;
   let dpr = 1;
   let rafId = 0;
+  let lastTs = 0;
   let active = true;
   let targetPx = 0;
   let targetPy = 0;
@@ -123,43 +133,248 @@ export function initAmbient3DScene() {
 
   let palette = {
     accent: [26, 86, 148],
-    card: [255, 255, 255],
-    border: [180, 198, 220],
+    glow1: [165, 200, 232],
+    glow2: [224, 210, 190],
+    sparkle: [199, 162, 102],
+    halo: [26, 86, 148],
+    pearl: [255, 252, 246],
+    again: [200, 55, 55],
+    hard: [180, 93, 5],
+    good: [24, 107, 66],
+    easy: [30, 86, 201],
     dark: false,
   };
 
   const readPalette = () => {
     const cs = getComputedStyle(document.documentElement);
+    const dark = isDarkTheme();
     palette = {
       accent: parseCssColor(cs.getPropertyValue("--accent"), [26, 86, 148]),
-      card: parseCssColor(cs.getPropertyValue("--card"), [255, 255, 255]),
-      border: parseCssColor(cs.getPropertyValue("--border-strong"), [176, 193, 212]),
-      dark: isDarkTheme(),
+      glow1: parseCssColor(cs.getPropertyValue("--studio-glow-1"), dark ? [56, 189, 248] : [170, 200, 230]),
+      glow2: parseCssColor(cs.getPropertyValue("--studio-glow-2"), dark ? [168, 130, 90] : [224, 204, 180]),
+      sparkle: parseCssColor(cs.getPropertyValue("--sparkle-color"), dark ? [240, 204, 138] : [186, 144, 78]),
+      halo: parseCssColor(cs.getPropertyValue("--halo-color"), [26, 86, 148]),
+      pearl: dark ? [255, 248, 236] : [255, 253, 248],
+      again: parseCssColor(cs.getPropertyValue("--rating-again"), [200, 55, 55]),
+      hard: parseCssColor(cs.getPropertyValue("--rating-hard"), [180, 93, 5]),
+      good: parseCssColor(cs.getPropertyValue("--rating-good"), [24, 107, 66]),
+      easy: parseCssColor(cs.getPropertyValue("--rating-easy"), [30, 86, 201]),
+      dark,
     };
   };
   paletteRefreshFn = () => {
     readPalette();
-    if (reducedMotion) renderFrame(0);
+    if (reducedMotion) renderFrame(0, 0);
   };
   readPalette();
 
-  // 9 spatially distributed floating 3D flashcard slabs & prism rings
-  const objects = [
-    { kind: "slab", x: -0.44, y: -0.32, z: 320, w: 120, h: 82, d: 10, rx: 0.35, ry: 0.45, rz: -0.18, srx: 0.14, sry: 0.22, srz: 0.05, phase: 0.0, tint: "accent" },
-    { kind: "slab", x: 0.43, y: -0.26, z: 420, w: 145, h: 98, d: 12, rx: -0.28, ry: -0.5, rz: 0.22, srx: -0.11, sry: 0.18, srz: -0.04, phase: 1.3, tint: "card" },
-    { kind: "slab", x: 0.46, y: 0.28, z: 260, w: 104, h: 72, d: 9, rx: 0.42, ry: -0.22, rz: 0.14, srx: 0.16, sry: -0.19, srz: 0.06, phase: 2.4, tint: "accent" },
-    { kind: "slab", x: -0.46, y: 0.30, z: 460, w: 152, h: 102, d: 12, rx: -0.32, ry: 0.36, rz: -0.26, srx: 0.09, sry: -0.16, srz: 0.04, phase: 3.1, tint: "card" },
-    { kind: "slab", x: -0.08, y: -0.43, z: 580, w: 96, h: 66, d: 8, rx: 0.55, ry: 0.12, rz: 0.08, srx: 0.12, sry: 0.15, srz: -0.03, phase: 4.5, tint: "accent" },
-    { kind: "slab", x: 0.14, y: 0.44, z: 540, w: 112, h: 76, d: 9, rx: -0.45, ry: -0.28, rz: -0.1, srx: -0.1, sry: 0.13, srz: 0.04, phase: 5.2, tint: "card" },
-    { kind: "ring", x: 0.36, y: 0.02, z: 520, radius: 74, rx: 1.05, ry: 0.2, rz: 0.1, srx: 0.09, sry: 0.14, srz: 0.08, phase: 0.8 },
-    { kind: "ring", x: -0.37, y: 0.04, z: 620, radius: 92, rx: 0.92, ry: -0.35, rz: 0.3, srx: -0.07, sry: 0.11, srz: -0.06, phase: 2.9 },
-    { kind: "slab", x: 0.02, y: 0.02, z: 760, w: 170, h: 116, d: 10, rx: 0.2, ry: -0.18, rz: 0.05, srx: 0.05, sry: 0.07, srz: 0.02, phase: 1.9, tint: "card" },
-  ].map((obj) => {
-    if (obj.kind === "slab") {
-      return { ...obj, geom: createSlabGeometry(obj.w, obj.h, obj.d) };
-    }
-    return { ...obj, ring: createRingPoints(obj.radius, 28) };
+  // 26 calm, drifting ambient starlight dust motes & occasional 4-point sparkles
+  const motes = Array.from({ length: 26 }, (_, i) => {
+    const seed = Math.sin((i + 1) * 91.7) * 43758.5453;
+    const rand = (n) => {
+      const s = Math.sin((i + 1) * 12.9898 + n * 78.233) * 43758.5453;
+      return s - Math.floor(s);
+    };
+    return {
+      x: rand(1),
+      y: rand(2),
+      depth: 0.35 + rand(3) * 0.65,
+      size: i % 4 === 0 ? 4.2 + rand(4) * 3.8 : 1.1 + rand(4) * 1.9,
+      isStar: i % 4 === 0,
+      vx: (rand(5) - 0.5) * 0.008,
+      vy: -0.003 - rand(6) * 0.006,
+      phase: (seed - Math.floor(seed)) * Math.PI * 2,
+      twinkleSpeed: 0.6 + rand(7) * 1.2,
+      rot: rand(8) * Math.PI,
+    };
   });
+
+  // Active radial burst particles & expanding halo rings
+  const bursts = [];
+  const halos = [];
+  const MAX_BURST_PARTICLES = 160;
+
+  const getPresetSpec = (preset, customCount) => {
+    const p = palette;
+    switch (preset) {
+      case "page":
+        return {
+          colors: [p.halo, p.sparkle, p.accent, p.pearl],
+          shards: customCount ?? 22,
+          stars: 10,
+          ringRadius: 410,
+          speedMin: 1.8,
+          speedMax: 5.4,
+          lifeMin: 0.85,
+          lifeMax: 1.35,
+          doubleRing: false,
+          upBias: -0.6,
+        };
+      case "good":
+        return {
+          colors: [p.good, p.sparkle, p.pearl],
+          shards: customCount ?? 26,
+          stars: 9,
+          ringRadius: 270,
+          speedMin: 2.2,
+          speedMax: 6.2,
+          lifeMin: 0.85,
+          lifeMax: 1.4,
+          doubleRing: false,
+          upBias: -1.1,
+        };
+      case "easy":
+        return {
+          colors: [p.easy, p.sparkle, p.pearl],
+          shards: customCount ?? 32,
+          stars: 11,
+          ringRadius: 320,
+          speedMin: 2.5,
+          speedMax: 7.0,
+          lifeMin: 0.9,
+          lifeMax: 1.45,
+          doubleRing: false,
+          upBias: -1.5,
+        };
+      case "hard":
+        return {
+          colors: [p.hard, p.sparkle],
+          shards: customCount ?? 18,
+          stars: 5,
+          ringRadius: 210,
+          speedMin: 1.8,
+          speedMax: 4.8,
+          lifeMin: 0.75,
+          lifeMax: 1.2,
+          doubleRing: false,
+          upBias: -0.7,
+        };
+      case "again":
+        return {
+          colors: [p.again, p.sparkle],
+          shards: customCount ?? 14,
+          stars: 3,
+          ringRadius: 190,
+          speedMin: 1.5,
+          speedMax: 3.9,
+          lifeMin: 0.65,
+          lifeMax: 1.05,
+          doubleRing: false,
+          upBias: -0.4,
+        };
+      case "unlock":
+        return {
+          colors: [p.sparkle, p.good, p.pearl, p.accent],
+          shards: customCount ?? 42,
+          stars: 14,
+          ringRadius: 390,
+          speedMin: 2.4,
+          speedMax: 7.8,
+          lifeMin: 1.0,
+          lifeMax: 1.65,
+          doubleRing: true,
+          upBias: -1.4,
+        };
+      case "flip":
+      default:
+        return {
+          colors: [p.sparkle, p.accent, p.pearl],
+          shards: customCount ?? 22,
+          stars: 8,
+          ringRadius: 250,
+          speedMin: 2.0,
+          speedMax: 5.8,
+          lifeMin: 0.82,
+          lifeMax: 1.35,
+          doubleRing: false,
+          upBias: -0.9,
+        };
+    }
+  };
+
+  burstTriggerFn = (x, y, options = {}) => {
+    if (reducedMotion || !active || width <= 0 || height <= 0) return;
+    const cx = Number.isFinite(x) ? x : width / 2;
+    const cy = Number.isFinite(y) ? y : height * 0.42;
+    const spec = getPresetSpec(options.preset || "flip", options.count);
+
+    // Spawn luminous expanding halo ring(s)
+    if (options.ring !== false) {
+      halos.push({
+        x: cx,
+        y: cy,
+        r0: 32,
+        rMax: Math.max(spec.ringRadius, Math.min(width, height) * 0.34),
+        age: 0,
+        life: spec.doubleRing ? 0.86 : 0.68,
+        color: spec.colors[0],
+        lineWidth: 1.35,
+      });
+      if (spec.doubleRing) {
+        halos.push({
+          x: cx,
+          y: cy,
+          r0: 18,
+          rMax: Math.max(spec.ringRadius * 1.25, Math.min(width, height) * 0.46),
+          age: -0.1,
+          life: 0.92,
+          color: palette.sparkle,
+          lineWidth: 1.0,
+        });
+      }
+    }
+
+    // Spawn 3D-tumbling foil / petal shards radially around origin
+    for (let i = 0; i < spec.shards; i++) {
+      const angle = (i / spec.shards) * Math.PI * 2 + (Math.random() - 0.5) * 0.48;
+      const speed = spec.speedMin + Math.random() * (spec.speedMax - spec.speedMin);
+      const rSpawn = 12 + Math.random() * 28;
+      bursts.push({
+        kind: "shard",
+        shape: Math.random() < 0.62 ? "petal" : "diamond",
+        x: cx + Math.cos(angle) * rSpawn,
+        y: cy + Math.sin(angle) * rSpawn * 0.72,
+        vx: Math.cos(angle) * speed * (0.85 + Math.random() * 0.35),
+        vy: Math.sin(angle) * speed * 0.82 + spec.upBias - Math.random() * 0.6,
+        size: 3.6 + Math.random() * 4.4,
+        rx: Math.random() * Math.PI * 2,
+        ry: Math.random() * Math.PI * 2,
+        rz: Math.random() * Math.PI * 2,
+        vrx: (Math.random() - 0.5) * 5.2,
+        vry: (Math.random() - 0.5) * 5.6,
+        vrz: (Math.random() - 0.5) * 3.8,
+        swayFreq: 2.2 + Math.random() * 2.5,
+        swayAmp: 0.16 + Math.random() * 0.25,
+        age: 0,
+        life: spec.lifeMin + Math.random() * (spec.lifeMax - spec.lifeMin),
+        color: spec.colors[i % spec.colors.length],
+      });
+    }
+
+    // Spawn twinkling 4-point star sparkles
+    for (let i = 0; i < spec.stars; i++) {
+      const angle = Math.random() * Math.PI * 2;
+      const speed = spec.speedMin * 0.75 + Math.random() * (spec.speedMax * 0.9);
+      const rSpawn = 18 + Math.random() * 44;
+      bursts.push({
+        kind: "star",
+        x: cx + Math.cos(angle) * rSpawn,
+        y: cy + Math.sin(angle) * rSpawn * 0.8,
+        vx: Math.cos(angle) * speed * 0.7,
+        vy: Math.sin(angle) * speed * 0.65 - 0.5,
+        size: 5 + Math.random() * 7.5,
+        rz: Math.random() * Math.PI,
+        vrz: (Math.random() - 0.5) * 1.4,
+        age: 0,
+        life: 0.65 + Math.random() * 0.55,
+        color: i % 2 === 0 ? palette.sparkle : palette.pearl,
+      });
+    }
+
+    if (bursts.length > MAX_BURST_PARTICLES) {
+      bursts.splice(0, bursts.length - MAX_BURST_PARTICLES);
+    }
+  };
 
   const resize = () => {
     width = window.innerWidth;
@@ -170,114 +385,150 @@ export function initAmbient3DScene() {
     canvas.style.width = `${width}px`;
     canvas.style.height = `${height}px`;
     ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
-    if (reducedMotion) renderFrame(0);
+    if (reducedMotion) renderFrame(0, 0);
   };
 
-  const renderFrame = (timeSec) => {
+  const renderFrame = (timeSec, dt) => {
     ctx.clearRect(0, 0, width, height);
-    const fov = Math.min(width, height) * 0.9 + 340;
-    const cx = width / 2;
-    const cy = height / 2;
-    const camOffsetX = smoothPx * 38;
-    const camOffsetY = smoothPy * 26;
 
-    // Sort far-to-near (painter's algorithm)
-    const sorted = objects
-      .map((o) => {
-        const floatY = Math.sin(timeSec * 0.42 + o.phase) * 14;
-        const floatX = Math.cos(timeSec * 0.31 + o.phase) * 9;
-        return {
-          o,
-          wx: o.x * width + floatX - camOffsetX * (420 / o.z),
-          wy: o.y * height + floatY - camOffsetY * (420 / o.z),
-          wz: o.z,
-          rx: o.rx + timeSec * o.srx + smoothPy * 0.22,
-          ry: o.ry + timeSec * o.sry + smoothPx * 0.28,
-          rz: o.rz + timeSec * o.srz,
-        };
-      })
-      .sort((a, b) => b.wz - a.wz);
+    const px = smoothPx * 42;
+    const py = smoothPy * 28;
+    const maxDim = Math.max(width, height);
 
-    const lightDir = { x: -0.35, y: -0.68, z: 0.64 };
+    // 1. Calm studio ambient light domes (soft volumetric mood lighting)
+    const g1x = width * 0.22 - px * 0.9;
+    const g1y = height * 0.16 - py * 0.8;
+    const g1 = ctx.createRadialGradient(g1x, g1y, 0, g1x, g1y, maxDim * 0.56);
+    g1.addColorStop(0, rgba(palette.glow1, palette.dark ? 0.20 : 0.22));
+    g1.addColorStop(0.55, rgba(palette.glow1, palette.dark ? 0.06 : 0.07));
+    g1.addColorStop(1, rgba(palette.glow1, 0));
+    ctx.fillStyle = g1;
+    ctx.fillRect(0, 0, width, height);
 
-    for (const item of sorted) {
-      const { o, wx, wy, wz, rx, ry, rz } = item;
-      const depthFade = Math.max(0.28, Math.min(1, 1 - (wz - 220) / 820));
+    const g2x = width * 0.82 + px * 0.7;
+    const g2y = height * 0.78 + py * 0.65;
+    const g2 = ctx.createRadialGradient(g2x, g2y, 0, g2x, g2y, maxDim * 0.52);
+    g2.addColorStop(0, rgba(palette.glow2, palette.dark ? 0.16 : 0.20));
+    g2.addColorStop(0.55, rgba(palette.glow2, palette.dark ? 0.05 : 0.06));
+    g2.addColorStop(1, rgba(palette.glow2, 0));
+    ctx.fillStyle = g2;
+    ctx.fillRect(0, 0, width, height);
 
-      if (o.kind === "ring") {
-        const projected = o.ring.map((p) => {
-          const rp = rotatePoint(p, rx, ry, rz);
-          const scale = fov / (fov + wz + rp.z);
-          return { x: cx + (wx + rp.x) * scale, y: cy + (wy + rp.y) * scale };
-        });
+    // 2. Whisper-thin architectural halo arc breathing gently behind hero stage
+    const haloCx = width * 0.5 - px * 0.3;
+    const haloCy = height * 0.44 - py * 0.25;
+    const haloR = Math.min(width, height) * 0.44 + Math.sin(timeSec * 0.35) * 6;
+    ctx.save();
+    ctx.beginPath();
+    ctx.arc(haloCx, haloCy, haloR, 0, Math.PI * 2);
+    ctx.strokeStyle = rgba(palette.halo, palette.dark ? 0.095 : 0.07);
+    ctx.lineWidth = 1;
+    ctx.stroke();
+    ctx.restore();
+
+    // 3. Delicate drifting starlight dust motes & 4-point sparkles
+    for (const m of motes) {
+      if (dt > 0) {
+        m.x += m.vx * dt;
+        m.y += m.vy * dt;
+        if (m.y < -0.04) { m.y = 1.04; m.x = Math.random(); }
+        if (m.x < -0.04) m.x = 1.04;
+        if (m.x > 1.04) m.x = -0.04;
+      }
+      const mx = m.x * width - px * m.depth * 0.7;
+      const my = m.y * height - py * m.depth * 0.6;
+      const twinkle = 0.42 + 0.58 * (0.5 + 0.5 * Math.sin(timeSec * m.twinkleSpeed + m.phase));
+      const baseAlpha = (palette.dark ? 0.52 : 0.36) * twinkle * m.depth;
+
+      if (m.isStar) {
+        drawFourPointStar(
+          ctx,
+          mx,
+          my,
+          m.size * (0.85 + 0.25 * twinkle),
+          m.rot + timeSec * 0.12,
+          rgba(palette.sparkle, 1),
+          baseAlpha * 0.92
+        );
+      } else {
         ctx.beginPath();
-        projected.forEach((pt, idx) => {
-          if (idx === 0) ctx.moveTo(pt.x, pt.y);
-          else ctx.lineTo(pt.x, pt.y);
-        });
-        ctx.closePath();
-        ctx.strokeStyle = rgba(palette.accent, (palette.dark ? 0.16 : 0.12) * depthFade);
-        ctx.lineWidth = 1.6;
-        ctx.stroke();
+        ctx.arc(mx, my, m.size, 0, Math.PI * 2);
+        ctx.fillStyle = rgba(palette.sparkle, baseAlpha * 0.55);
+        ctx.fill();
+      }
+    }
+
+    // 4. Expanding luminous halo rings (on flip / page switch / unlock)
+    for (let i = halos.length - 1; i >= 0; i--) {
+      const h = halos[i];
+      h.age += dt;
+      if (h.age < 0) continue;
+      if (h.age >= h.life) {
+        halos.splice(i, 1);
         continue;
       }
+      const t = h.age / h.life;
+      const easeOut = 1 - Math.pow(1 - t, 3);
+      const radius = h.r0 + (h.rMax - h.r0) * easeOut;
+      const alpha = (1 - t) * (1 - t) * (palette.dark ? 0.62 : 0.46);
+      ctx.save();
+      ctx.beginPath();
+      ctx.arc(h.x, h.y, radius, 0, Math.PI * 2);
+      ctx.strokeStyle = rgba(h.color, alpha);
+      ctx.lineWidth = h.lineWidth * (1 + (1 - t) * 0.5);
+      ctx.shadowColor = rgba(h.color, alpha * 0.9);
+      ctx.shadowBlur = 14;
+      ctx.stroke();
+      ctx.restore();
+    }
 
-      const rotatedVerts = o.geom.verts.map((v) => rotatePoint(v, rx, ry, rz));
-      const projVerts = rotatedVerts.map((v) => {
-        const scale = fov / (fov + wz + v.z);
-        return { x: cx + (wx + v.x) * scale, y: cy + (wy + v.y) * scale, z: wz + v.z };
-      });
+    // 5. Interactive radial burst shards & sparkles
+    const frameScale = dt * 60;
+    const drag = Math.pow(0.955, Math.max(0.2, frameScale));
+    for (let i = bursts.length - 1; i >= 0; i--) {
+      const p = bursts[i];
+      p.age += dt;
+      if (p.age >= p.life) {
+        bursts.splice(i, 1);
+        continue;
+      }
+      const t = p.age / p.life;
+      const alpha = t < 0.12 ? t / 0.12 : Math.pow(1 - (t - 0.12) / 0.88, 1.5);
 
-      const faceList = o.geom.faces.map((idxs) => {
-        const v0 = rotatedVerts[idxs[0]];
-        const v1 = rotatedVerts[idxs[1]];
-        const v2 = rotatedVerts[idxs[2]];
-        const e1 = { x: v1.x - v0.x, y: v1.y - v0.y, z: v1.z - v0.z };
-        const e2 = { x: v2.x - v0.x, y: v2.y - v0.y, z: v2.z - v0.z };
-        const nx = e1.y * e2.z - e1.z * e2.y;
-        const ny = e1.z * e2.x - e1.x * e2.z;
-        const nz = e1.x * e2.y - e1.y * e2.x;
-        const len = Math.hypot(nx, ny, nz) || 1;
-        const nnx = nx / len;
-        const nny = ny / len;
-        const nnz = nz / len;
-        const avgZ = (projVerts[idxs[0]].z + projVerts[idxs[1]].z + projVerts[idxs[2]].z + projVerts[idxs[3]].z) / 4;
-        const diff = Math.max(0, nnx * lightDir.x + nny * lightDir.y + nnz * lightDir.z);
-        return { idxs, avgZ, nz: nnz, diff };
-      });
+      p.vx *= drag;
+      p.vy = p.vy * drag + (p.kind === "shard" ? 0.055 : 0.015) * frameScale;
+      p.x += (p.vx + (p.kind === "shard" ? Math.sin(p.age * p.swayFreq) * p.swayAmp : 0)) * frameScale;
+      p.y += p.vy * frameScale;
 
-      faceList.sort((a, b) => b.avgZ - a.avgZ);
-
-      for (const f of faceList) {
-        if (f.nz <= -0.05) continue;
-        const pts = f.idxs.map((i) => projVerts[i]);
-        ctx.beginPath();
-        ctx.moveTo(pts[0].x, pts[0].y);
-        for (let k = 1; k < pts.length; k++) ctx.lineTo(pts[k].x, pts[k].y);
-        ctx.closePath();
-
-        const baseColor = o.tint === "accent" ? palette.accent : palette.card;
-        const fillAlpha =
-          o.tint === "accent"
-            ? (palette.dark ? 0.08 + f.diff * 0.09 : 0.065 + f.diff * 0.08) * depthFade
-            : (palette.dark ? 0.06 + f.diff * 0.06 : 0.24 + f.diff * 0.22) * depthFade;
-        const strokeAlpha = (palette.dark ? 0.16 : 0.22) * depthFade;
-
-        ctx.fillStyle = rgba(baseColor, fillAlpha);
-        ctx.fill();
-        ctx.strokeStyle = rgba(o.tint === "accent" ? palette.accent : palette.border, strokeAlpha);
-        ctx.lineWidth = 1;
-        ctx.stroke();
+      if (p.kind === "shard") {
+        p.rx += p.vrx * dt;
+        p.ry += p.vry * dt;
+        p.rz += p.vrz * dt;
+        drawPetalShard(ctx, p, p.color, alpha * (palette.dark ? 0.92 : 0.82));
+      } else {
+        p.rz += p.vrz * dt;
+        const twinkle = 0.72 + 0.28 * Math.sin(p.age * 14);
+        drawFourPointStar(
+          ctx,
+          p.x,
+          p.y,
+          p.size * (0.45 + 0.75 * Math.sin(t * Math.PI)),
+          p.rz,
+          rgba(p.color, 1),
+          alpha * twinkle
+        );
       }
     }
   };
 
   const loop = (tsMs) => {
     if (!active) return;
+    const dt = lastTs > 0 ? Math.min(0.05, (tsMs - lastTs) * 0.001) : 1 / 60;
+    lastTs = tsMs;
     if (!document.hidden && !reducedMotion) {
-      smoothPx += (targetPx - smoothPx) * 0.06;
-      smoothPy += (targetPy - smoothPy) * 0.06;
-      renderFrame(tsMs * 0.001);
+      smoothPx += (targetPx - smoothPx) * 0.045;
+      smoothPy += (targetPy - smoothPy) * 0.045;
+      renderFrame(tsMs * 0.001, dt);
     }
     rafId = requestAnimationFrame(loop);
   };
@@ -293,7 +544,11 @@ export function initAmbient3DScene() {
   };
   const onMotionChange = (e) => {
     reducedMotion = Boolean(e.matches);
-    if (reducedMotion) renderFrame(0);
+    if (reducedMotion) {
+      bursts.length = 0;
+      halos.length = 0;
+      renderFrame(0, 0);
+    }
   };
 
   window.addEventListener("resize", resize);
@@ -303,7 +558,7 @@ export function initAmbient3DScene() {
 
   resize();
   if (reducedMotion) {
-    renderFrame(0);
+    renderFrame(0, 0);
   } else {
     rafId = requestAnimationFrame(loop);
   }
@@ -317,6 +572,7 @@ export function initAmbient3DScene() {
     reduceQuery?.removeEventListener?.("change", onMotionChange);
     ambientCleanup = null;
     paletteRefreshFn = null;
+    burstTriggerFn = null;
   };
   return ambientCleanup;
 }
@@ -356,8 +612,8 @@ export function initInteractive3DTilt() {
       if (rect.width <= 0 || rect.height <= 0) return;
       const nx = Math.max(-0.5, Math.min(0.5, (e.clientX - rect.left) / rect.width - 0.5));
       const ny = Math.max(-0.5, Math.min(0.5, (e.clientY - rect.top) / rect.height - 0.5));
-      const tiltX = (-ny * 10.5).toFixed(2);
-      const tiltY = (nx * 12.5).toFixed(2);
+      const tiltX = (-ny * 8.5).toFixed(2);
+      const tiltY = (nx * 10.5).toFixed(2);
       const glareX = ((nx + 0.5) * 100).toFixed(1);
       const glareY = ((ny + 0.5) * 100).toFixed(1);
 

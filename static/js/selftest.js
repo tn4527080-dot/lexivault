@@ -25,6 +25,9 @@ import { scorePronunciation } from "./speech.js";
 import { computeAnalytics } from "./stats.js";
 import { runWithRetry } from "./sync.js";
 import { getAudioVolume, setAudioVolume } from "./audio.js";
+import { triggerBurst } from "./scene3d.js";
+import { isLiquidGlassAvailable } from "./glass.js";
+import { solveSpringLinear } from "./motion.js";
 
 function assert(cond, message) {
   if (!cond) throw new Error(message);
@@ -279,6 +282,18 @@ export async function runLexiVaultSelfTests() {
     );
     assert(Math.abs(merged.settings.audioVolume - 0.4) < 0.001, "Expected audioVolume LWW merge");
     assert(merged.settings.autoPlayAudio === false, "Expected autoPlayAudio=false LWW merge");
+  });
+
+  run("Radial burst FX triggerBurst executes safely for flip, page, and unlock presets", () => {
+    triggerBurst(240, 220, { preset: "flip", ring: true });
+    triggerBurst(240, 220, { preset: "page", ring: true });
+    triggerBurst(240, 220, { preset: "unlock", ring: true });
+  });
+
+  run("Animate UI spring ODE solver and Liquid Glass wrapper initialize cleanly", () => {
+    const sp = solveSpringLinear(400, 29);
+    assert(sp.durationMs > 0 && sp.easing.startsWith("linear("), `Invalid spring curve: ${JSON.stringify(sp)}`);
+    assert(typeof isLiquidGlassAvailable() === "boolean", "isLiquidGlassAvailable must return boolean");
   });
 
   const allPassed = results.every((r) => r.passed);

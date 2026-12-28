@@ -358,6 +358,9 @@ class LexiVaultBackendTests(unittest.TestCase):
             "static/manifest.webmanifest",
             "static/icon.svg",
             "static/js/scene3d.js",
+            "static/js/liquid-glass.js",
+            "static/js/glass.js",
+            "static/js/motion.js",
         ):
             self.assertIn(required, files, f"Missing deploy file: {required}")
         for rel_path in files:

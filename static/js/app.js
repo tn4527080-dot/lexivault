@@ -67,7 +67,27 @@ import {
   initAmbient3DScene,
   initInteractive3DTilt,
   refreshAmbientTheme,
+  triggerBurst,
 } from "./scene3d.js";
+import {
+  applyGlassToSelector,
+  applyLiquidGlass,
+  destroyGlass,
+  destroyGlassTree,
+  refreshAllGlass,
+} from "./glass.js";
+import {
+  animateCardFollowThrough,
+  animateDialogClose,
+  animateDialogOpen,
+  animatePopoverClose,
+  animatePopoverOpen,
+  animateToastEnter,
+  animateToastExit,
+  initMotionTokens,
+  runPageTransition,
+  runThemeIrisTransition,
+} from "./motion.js";
 import {
   enrichWordsBatched,
   guessColumnMapping,
@@ -136,7 +156,15 @@ function showToast(message, kind = "info") {
   el.className = `toast ${kind === "error" ? "is-error" : kind === "success" ? "is-success" : ""}`;
   el.textContent = message;
   wrap.appendChild(el);
-  setTimeout(() => el.remove(), 3500);
+  if (kind === "info") {
+    applyLiquidGlass(el, "toast");
+  }
+  animateToastEnter(el);
+  setTimeout(async () => {
+    await animateToastExit(el);
+    destroyGlass(el);
+    el.remove();
+  }, 3400);
 }
 
 let activeView = "decks";
@@ -146,6 +174,7 @@ let importRows = [];
 let pendingImportTargetDeckId = "";
 let arcade = null;
 let lastNonZeroVolume = 0.9;
+let modalSessionId = 0;
 
 const NAV_ORDER = { decks: 0, import: 1, stats: 2, arcade: 3 };
 const VIEW_ELEMENT_IDS = {
@@ -204,6 +233,18 @@ function maybeAutoPlayCurrentCard() {
   }
 }
 
+function burstFromElement(el, preset = "flip", ring = true) {
+  if (prefersReducedMotion()) return;
+  if (el && typeof el.getBoundingClientRect === "function") {
+    const r = el.getBoundingClientRect();
+    if (r.width > 0 && r.height > 0) {
+      triggerBurst(r.left + r.width / 2, r.top + r.height / 2, { preset, ring });
+      return;
+    }
+  }
+  triggerBurst(window.innerWidth / 2, window.innerHeight * 0.42, { preset, ring });
+}
+
 function animateCardExitThen(exitClass, callback) {
   if (!studySession) return;
   if (studySession.isTransitioning) return;
@@ -257,12 +298,21 @@ function renderThemePopover() {
     `
   ).join("");
   grid.querySelectorAll("[data-theme-pick]").forEach((btn) => {
-    btn.addEventListener("click", () => {
+    btn.addEventListener("click", (e) => {
       const id = btn.dataset.themePick;
-      applyTheme(id);
-      updateSettings({ theme: id });
-      document.getElementById("themePopover").hidden = true;
-      document.getElementById("themeToggleBtn").setAttribute("aria-expanded", "false");
+      const popover = document.getElementById("themePopover");
+      const toggleBtn = document.getElementById("themeToggleBtn");
+      const rect = btn.getBoundingClientRect();
+      const ox = e.clientX || rect.left + rect.width / 2;
+      const oy = e.clientY || rect.top + rect.height / 2;
+      toggleBtn?.setAttribute("aria-expanded", "false");
+      animatePopoverClose(popover).then(() => destroyGlass(popover));
+      runThemeIrisTransition(ox, oy, () => {
+        applyTheme(id);
+        updateSettings({ theme: id });
+        refreshAllGlass();
+      });
+      triggerBurst(ox, oy, { preset: "flip", ring: false, count: 16 });
     });
   });
 }
@@ -273,37 +323,51 @@ function switchView(view) {
   stopActiveRecognition();
   if (view !== "arcade" && arcade) arcade.destroy();
 
-  Object.entries(VIEW_ELEMENT_IDS).forEach(([key, id]) => {
-    const el = document.getElementById(id);
-    if (!el) return;
-    el.classList.remove("view-enter-right", "view-enter-left", "view-enter-zoom");
-    el.hidden = key !== view;
-  });
+  const applyViewSwap = () => {
+    Object.entries(VIEW_ELEMENT_IDS).forEach(([key, id]) => {
+      const el = document.getElementById(id);
+      if (!el) return;
+      el.classList.remove("view-enter-right", "view-enter-left", "view-enter-zoom");
+      el.hidden = key !== view;
+    });
 
-  document.querySelectorAll(".nav-btn").forEach((btn) => {
-    btn.classList.toggle("is-active", btn.dataset.view === view);
-  });
+    document.querySelectorAll(".nav-btn").forEach((btn) => {
+      btn.classList.toggle("is-active", btn.dataset.view === view);
+    });
 
-  if (view === "decks") renderDashboard();
-  if (view === "import") refreshImportDeckDropdown();
-  if (view === "stats") renderStatsView();
-  if (view === "arcade") renderArcadeMenu();
+    if (view === "decks") renderDashboard();
+    if (view === "import") refreshImportDeckDropdown();
+    if (view === "stats") renderStatsView();
+    if (view === "arcade") renderArcadeMenu();
+    requestAnimationFrame(() => {
+      updateNavIndicator();
+      refreshAllGlass();
+    });
+  };
+
+  if (prevView === view) {
+    applyViewSwap();
+    return;
+  }
+
+  let direction = "zoom";
+  if (prevView in NAV_ORDER && view in NAV_ORDER) {
+    direction = NAV_ORDER[view] >= NAV_ORDER[prevView] ? "forward" : "back";
+  }
 
   const nextEl = document.getElementById(VIEW_ELEMENT_IDS[view]);
-  if (nextEl && prevView !== view && !prefersReducedMotion()) {
-    let animClass = "view-enter-zoom";
-    if (prevView in NAV_ORDER && view in NAV_ORDER) {
-      animClass = NAV_ORDER[view] >= NAV_ORDER[prevView] ? "view-enter-right" : "view-enter-left";
-    }
-    void nextEl.offsetWidth;
-    nextEl.classList.add(animClass);
-    nextEl.addEventListener(
-      "animationend",
-      () => nextEl.classList.remove(animClass),
-      { once: true }
-    );
+  runPageTransition({
+    direction,
+    updateDom: applyViewSwap,
+    nextViewEl: nextEl,
+  });
+
+  if (!prefersReducedMotion()) {
+    triggerBurst(window.innerWidth / 2, Math.min(window.innerHeight * 0.34, 300), {
+      preset: "page",
+      ring: true,
+    });
   }
-  requestAnimationFrame(updateNavIndicator);
 }
 
 /* ==================== DASHBOARD & BENTO STRIP ==================== */
@@ -422,6 +486,8 @@ function renderBentoDashboard(decks, allCards, logs) {
 }
 
 function renderDashboard() {
+  const viewEl = document.getElementById("viewDecks");
+  destroyGlassTree(viewEl);
   const decks = getDecks();
   const allCards = getCards();
   const logs = getReviewLogs();
@@ -544,6 +610,10 @@ function renderDashboard() {
         showToast("Đã xóa bộ từ.", "info");
       }
     });
+  });
+
+  requestAnimationFrame(() => {
+    applyGlassToSelector(document.getElementById("viewDecks"), ".bento-tile, .deck-card", "card");
   });
 }
 
@@ -983,6 +1053,7 @@ const MODE_LABELS = {
 
 function renderStudyView() {
   const container = document.getElementById("studyContainer");
+  destroyGlassTree(container);
   if (!studySession) {
     switchView("decks");
     return;
@@ -1441,6 +1512,7 @@ function renderStudyView() {
     container.querySelector("#pronounceNextBtn")?.addEventListener("click", () => {
       if (!studySession || studySession.isTransitioning) return;
       stopActiveRecognition();
+      burstFromElement(document.getElementById("activeCardWrapper"), "flip", false);
       animateCardExitThen("card-exit-next", () => {
         studySession.queue.shift();
         studySession.reviewedCount += 1;
@@ -1454,6 +1526,16 @@ function renderStudyView() {
       });
     });
   }
+
+  requestAnimationFrame(() => {
+    const toolbar = container.querySelector(".study-audio-toolbar");
+    if (toolbar) applyLiquidGlass(toolbar, "toolbar");
+    const typingCard = container.querySelector(".typing-card");
+    if (typingCard) applyLiquidGlass(typingCard, "card");
+    if (enterAnimClass) {
+      animateCardFollowThrough(container.querySelector("#activeCardWrapper"));
+    }
+  });
 }
 
 function buildFlashcardFooterHtml(previews, kb) {
@@ -1650,13 +1732,17 @@ function selectQuizOption(idx) {
   studySession.history.push({ prevCard, logId: log.id });
   studySession.quizSelectedIdx = idx;
   studySession.reviewedCount += 1;
-  if (opt.isCorrect) studySession.correctCount += 1;
+  if (opt.isCorrect) {
+    studySession.correctCount += 1;
+    burstFromElement(document.getElementById("activeCardWrapper"), "good", true);
+  }
   playWordAudio(card, getSettings().audioAccent || "us");
   renderStudyView();
 }
 
 function advanceQuizCard() {
   if (!studySession || studySession.mode !== "quiz" || studySession.isTransitioning) return;
+  burstFromElement(document.getElementById("activeCardWrapper"), "flip", false);
   animateCardExitThen("card-exit-next", () => {
     studySession.queue.shift();
     studySession.quizSelectedIdx = -1;
@@ -1685,7 +1771,8 @@ function toggleFlip() {
   cardEl.classList.remove("is-flipping");
   void cardEl.offsetWidth;
   cardEl.classList.add("is-flipping");
-  setTimeout(() => cardEl.classList.remove("is-flipping"), 580);
+  setTimeout(() => cardEl.classList.remove("is-flipping"), 640);
+  burstFromElement(cardEl, "flip", studySession.flipped);
 
   const footer = document.getElementById("studyFlashcardFooter");
   if (footer) {
@@ -1755,6 +1842,19 @@ function rateCurrentCard(rating) {
         : rating === RATING.EASY
           ? "card-exit-easy"
           : "card-exit-good";
+  const burstPreset =
+    rating === RATING.AGAIN
+      ? "again"
+      : rating === RATING.HARD
+        ? "hard"
+        : rating === RATING.EASY
+          ? "easy"
+          : "good";
+  burstFromElement(
+    document.getElementById("activeCardWrapper"),
+    burstPreset,
+    rating === RATING.GOOD || rating === RATING.EASY
+  );
 
   animateCardExitThen(exitClass, () => {
     const card = studySession.queue.shift();
@@ -1798,6 +1898,10 @@ function rateCurrentCard(rating) {
     if (!wasUnlocked && nowUnlocked && studySession.mode === "flashcard") {
       studySession.unlockedJustNow = true;
       showToast("Đã mở khóa chế độ Điền từ Tiếng Anh cho bộ từ này!", "success");
+      triggerBurst(window.innerWidth / 2, window.innerHeight * 0.4, {
+        preset: "unlock",
+        ring: true,
+      });
     }
 
     studySession.flipped = false;
@@ -2091,6 +2195,8 @@ async function runImport() {
 
 /* ==================== ARCADE ==================== */
 function renderArcadeMenu() {
+  const viewEl = document.getElementById("viewArcade");
+  destroyGlassTree(viewEl);
   const select = document.getElementById("arcadeDeckSelect");
   const decks = getDecks();
   const prevVal = select.value;
@@ -2107,19 +2213,39 @@ function renderArcadeMenu() {
   document.getElementById("recordScramble").textContent = `Kỷ lục: ${hs.scramble || 0}`;
   document.getElementById("arcadeMenu").hidden = false;
   document.getElementById("arcadeStage").hidden = true;
+  requestAnimationFrame(() => {
+    applyGlassToSelector(document.getElementById("arcadeMenu"), ".game-tile", "card");
+  });
 }
 
-/* ==================== MODALS ==================== */
+/* ==================== MODALS (Animate UI + Liquid Glass) ==================== */
 function openModal(html) {
   const backdrop = document.getElementById("modalBackdrop");
   const card = document.getElementById("modalCard");
+  modalSessionId += 1;
+  const wasHidden = backdrop.hidden;
+  destroyGlassTree(card);
   card.innerHTML = html;
   backdrop.hidden = false;
+  requestAnimationFrame(() => {
+    applyLiquidGlass(card, "modal");
+    if (wasHidden) {
+      animateDialogOpen(backdrop, card);
+    }
+  });
 }
 
 function closeModal() {
+  const backdrop = document.getElementById("modalBackdrop");
+  const card = document.getElementById("modalCard");
+  if (!backdrop || backdrop.hidden) return;
   captureBindingAction = null;
-  document.getElementById("modalBackdrop").hidden = true;
+  const sid = ++modalSessionId;
+  animateDialogClose(backdrop, card).then(() => {
+    if (sid !== modalSessionId) return;
+    destroyGlassTree(card);
+    backdrop.hidden = true;
+  });
 }
 
 function openCreateDeckModal() {
@@ -2947,6 +3073,13 @@ function handleGlobalKeydown(e) {
     return;
   }
 
+  const openBackdrop = document.getElementById("modalBackdrop");
+  if (e.code === "Escape" && openBackdrop && !openBackdrop.hidden) {
+    e.preventDefault();
+    closeModal();
+    return;
+  }
+
   if (activeView !== "study" || !studySession) return;
   if (e.ctrlKey || e.metaKey || e.altKey) return;
 
@@ -3069,17 +3202,28 @@ async function bootstrap() {
   });
 
   applyTheme(getSettings().theme || "fjord");
+  initMotionTokens();
   const initVol = typeof getSettings().audioVolume === "number" ? getSettings().audioVolume : 0.9;
   setAudioVolume(initVol);
   if (initVol > 0) lastNonZeroVolume = initVol;
   initAmbient3DScene();
   initInteractive3DTilt();
   renderDashboard();
-  requestAnimationFrame(updateNavIndicator);
+  requestAnimationFrame(() => {
+    updateNavIndicator();
+    applyLiquidGlass(document.querySelector(".main-nav"), "nav");
+    applyLiquidGlass(document.getElementById("navIndicator"), "lens");
+    applyLiquidGlass(document.getElementById("openSyncBtn"), "lens");
+    applyLiquidGlass(document.getElementById("themeToggleBtn"), "lens");
+    applyLiquidGlass(document.getElementById("openSettingsBtn"), "lens");
+  });
   let navResizeTimer = null;
   window.addEventListener("resize", () => {
     clearTimeout(navResizeTimer);
-    navResizeTimer = setTimeout(updateNavIndicator, 120);
+    navResizeTimer = setTimeout(() => {
+      updateNavIndicator();
+      refreshAllGlass();
+    }, 120);
   });
 
   document.getElementById("brandHomeBtn").addEventListener("click", () => {
@@ -3102,13 +3246,18 @@ async function bootstrap() {
   themeBtn.addEventListener("click", (e) => {
     e.stopPropagation();
     const open = themePop.hidden;
-    themePop.hidden = !open;
     themeBtn.setAttribute("aria-expanded", String(open));
+    if (open) {
+      animatePopoverOpen(themePop);
+      requestAnimationFrame(() => applyLiquidGlass(themePop, "popover"));
+    } else {
+      animatePopoverClose(themePop).then(() => destroyGlass(themePop));
+    }
   });
   document.addEventListener("click", (e) => {
     if (!themePop.hidden && !themePop.contains(e.target) && e.target !== themeBtn) {
-      themePop.hidden = true;
       themeBtn.setAttribute("aria-expanded", "false");
+      animatePopoverClose(themePop).then(() => destroyGlass(themePop));
     }
   });
 
