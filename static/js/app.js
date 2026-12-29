@@ -12,11 +12,15 @@ import {
   isCardBuried,
   isCardSuspended,
   MS_PER_DAY,
+  normalizeSteps,
   normalizeWeights,
   parseStepsInput,
+  pickSrsCardFormat,
   previewRatings,
   RATING,
   scheduleCard,
+  SRS_REVIEW_FORMATS,
+  normalizeSrsFormats,
 } from "./fsrs.js";
 import {
   evaluateWeights,
@@ -71,10 +75,50 @@ import {
   triggerBurst,
 } from "./scene3d.js";
 import {
+  getShaderStats,
+  initShader3D,
+  refreshShaderTheme,
+  setShader3DEnabled,
+  setShader3DPaused,
+  triggerShaderPulse,
+} from "./shader3d.js";
+import {
+  DEFAULT_SHADER_GRADIENT_CONFIG,
+  getShaderGradientConfig,
+  getShaderGradientStats,
+  initShaderGradient,
+  refreshShaderGradientTheme,
+  resolveThemeGradientConfig,
+  setShaderGradientEnabled,
+  setShaderGradientPaused,
+  SHADER_GRADIENT_PRESETS,
+  updateShaderGradientConfig,
+} from "./shader_gradient.js";
+import {
+  DEFAULT_LIQUID_LOGO_PARAMS,
+  getLiquidLogoParams,
+  getLiquidLogoStats,
+  initBrandLiquidLogo,
+  LIQUID_LOGO_PARAM_SPECS,
+  mountLiquidLogoCanvas,
+  setLiquidLogoPaused,
+  updateLiquidLogoParams,
+} from "./liquid_logo.js";
+import { mountR3FStudio, R3F_COMPAT_MATRIX } from "./r3f_studio.js";
+import {
   applyLiquidGlass,
+  createCrystalMockupPreview,
+  DEFAULT_GLASS_PARAMS,
   destroyGlass,
   destroyGlassTree,
+  getActiveGlassCount,
+  getGlassParams,
+  GLASS_PRESETS,
+  randomizeGlassParams,
   refreshAllGlass,
+  refreshGlassSnapshot,
+  setGlassEnabled,
+  updateGlassParams,
 } from "./glass.js";
 import {
   animateCardFollowThrough,
@@ -175,6 +219,11 @@ let pendingImportTargetDeckId = "";
 let arcade = null;
 let lastNonZeroVolume = 0.9;
 let modalSessionId = 0;
+let modalR3F = null;
+let studioState = { model: "card", lighting: "studio", autoRotate: true };
+let modalGlassPreview = null;
+let modalLogoCtrl = null;
+let settingsSyncSubtab = "server";
 
 const NAV_ORDER = { decks: 0, import: 1, stats: 2, arcade: 3 };
 const VIEW_ELEMENT_IDS = {
@@ -238,11 +287,15 @@ function burstFromElement(el, preset = "flip", ring = true) {
   if (el && typeof el.getBoundingClientRect === "function") {
     const r = el.getBoundingClientRect();
     if (r.width > 0 && r.height > 0) {
-      triggerBurst(r.left + r.width / 2, r.top + r.height / 2, { preset, ring });
+      const cx = r.left + r.width / 2;
+      const cy = r.top + r.height / 2;
+      triggerBurst(cx, cy, { preset, ring });
+      triggerShaderPulse(cx, cy, preset === "unlock" ? 1.35 : 0.85);
       return;
     }
   }
   triggerBurst(window.innerWidth / 2, window.innerHeight * 0.42, { preset, ring });
+  triggerShaderPulse(window.innerWidth / 2, window.innerHeight * 0.42, 0.85);
 }
 
 function animateCardExitThen(exitClass, callback) {
@@ -284,44 +337,27 @@ function applyTheme(themeId) {
   document.documentElement.dataset.theme = valid;
   renderThemePopover();
   refreshAmbientTheme();
+  refreshShaderTheme();
+  refreshShaderGradientTheme();
+  setTimeout(() => refreshGlassSnapshot(), 140);
 }
 
 function renderThemePopover() {
   const grid = document.getElementById("themeGrid");
-  const current = document.documentElement.dataset.theme || "fjord";
-  grid.innerHTML = THEMES.map(
-    (t) => `
-      <button type="button" class="theme-swatch-btn ${t.id === current ? "is-active" : ""}" data-theme-pick="${t.id}">
-        <span class="swatch-preview" style="background:${t.swatch};background-size:10px 10px"></span>
-        <span>${escapeHtml(t.name)}</span>
-      </button>
-    `
-  ).join("");
-  grid.querySelectorAll("[data-theme-pick]").forEach((btn) => {
-    btn.addEventListener("click", (e) => {
-      const id = btn.dataset.themePick;
-      const popover = document.getElementById("themePopover");
-      const toggleBtn = document.getElementById("themeToggleBtn");
-      const rect = btn.getBoundingClientRect();
-      const ox = e.clientX || rect.left + rect.width / 2;
-      const oy = e.clientY || rect.top + rect.height / 2;
-      toggleBtn?.setAttribute("aria-expanded", "false");
-      animatePopoverClose(popover).then(() => destroyGlass(popover));
-      runThemeIrisTransition(ox, oy, () => {
-        applyTheme(id);
-        updateSettings({ theme: id });
-        refreshAllGlass();
-      });
-      triggerBurst(ox, oy, { preset: "flip", ring: false, count: 16 });
-    });
-  });
+  if (!grid) return;
 }
 
 function switchView(view) {
   const prevView = activeView;
   activeView = view;
   stopActiveRecognition();
-  if (view !== "arcade" && arcade) arcade.destroy();
+  if (view !== "arcade") {
+    if (arcade) arcade.destroy();
+    setShader3DPaused(false);
+    setShaderGradientPaused(false);
+    setLiquidLogoPaused(false);
+    window.Container?.setLiveSyncPaused?.(false);
+  }
 
   const applyViewSwap = () => {
     Object.entries(VIEW_ELEMENT_IDS).forEach(([key, id]) => {
@@ -362,10 +398,13 @@ function switchView(view) {
   });
 
   if (!prefersReducedMotion()) {
-    triggerBurst(window.innerWidth / 2, Math.min(window.innerHeight * 0.34, 300), {
+    const px = window.innerWidth / 2;
+    const py = Math.min(window.innerHeight * 0.34, 300);
+    triggerBurst(px, py, {
       preset: "page",
       ring: true,
     });
+    triggerShaderPulse(px, py, 0.9);
   }
 }
 
@@ -423,7 +462,7 @@ function buildMaturityBarHtml(analytics) {
       ${analytics.newCount ? `<div class="mat-seg mat-new" style="width:${pct(analytics.newCount)}%"></div>` : ""}
     </div>
     <div class="maturity-legend">
-      <span class="legend-item"><span class="legend-dot mat-master"></span>Thuộc vững (${analytics.masteredCount})</span>
+      <span class="legend-item"><span class="legend-dot mat-master"></span>Thuộc (${analytics.masteredCount})</span>
       <span class="legend-item"><span class="legend-dot mat-young"></span>Đang ôn (${analytics.youngReviewCount})</span>
       <span class="legend-item"><span class="legend-dot mat-learn"></span>Đang học (${analytics.learningCount})</span>
       <span class="legend-item"><span class="legend-dot mat-new"></span>Mới (${analytics.newCount})</span>
@@ -451,36 +490,36 @@ function renderBentoDashboard(decks, allCards, logs) {
     <div class="bento-tile bento-hero stagger-in" style="--stagger-i:0">
       <div class="bento-hero-top">
         <div>
-          <div class="stat-label">${icon("target", 15)} Cần ôn hôm nay</div>
-          <div class="stat-value" style="margin-top:4px">${prog.dueTotal} <span style="font-family:var(--font-sans);font-size:15px;font-weight:500;color:var(--muted)">/ ${prog.total} thẻ</span></div>
+          <div class="stat-label">${icon("target", 15)} Hôm nay</div>
+          <div class="stat-value" style="margin-top:4px">${prog.dueTotal} <span style="font-family:var(--font-sans);font-size:15px;font-weight:500;color:var(--muted)">/ ${prog.total}</span></div>
         </div>
-        <button type="button" class="btn btn-primary" id="heroQuickStudyBtn" ${!bestDeckId ? "disabled" : ""}>
-          ${icon("cards", 16)} Ôn ngay hôm nay
+        <button type="button" class="btn btn-primary" id="heroQuickStudyBtn" ${prog.total === 0 ? "disabled" : ""}>
+          ${icon("sparkles", 15)} Ôn tập SRS
         </button>
       </div>
       ${buildMaturityBarHtml(analytics)}
     </div>
 
     <div class="bento-tile stagger-in" style="--stagger-i:1">
-      <div class="stat-label">${icon("checkCircle", 15)} Tỉ lệ nhớ thực tế</div>
+      <div class="stat-label">${icon("checkCircle", 15)} Tỉ lệ nhớ</div>
       <div class="stat-value">${analytics.trueRetention}%</div>
-      <div class="stat-label">${analytics.totalReviews} lượt ôn đã ghi nhận</div>
+      <div class="stat-label">${analytics.totalReviews} lượt</div>
     </div>
 
     <div class="bento-tile stagger-in" style="--stagger-i:2">
-      <div class="stat-label">${icon("flame", 15)} Chuỗi ngày học</div>
+      <div class="stat-label">${icon("flame", 15)} Chuỗi ngày</div>
       <div class="stat-value">${streak} <span style="font-family:var(--font-sans);font-size:14px;font-weight:500;color:var(--muted)">ngày</span></div>
-      <div class="stat-label">${analytics.difficultCards.length} từ cần chú ý ôn kỹ</div>
+      <div class="stat-label">${analytics.difficultCards.length} từ khó</div>
     </div>
 
     <div class="bento-tile stagger-in" style="--stagger-i:3">
-      <div class="stat-label">${icon("chart", 15)} 28 ngày gần đây</div>
+      <div class="stat-label">${icon("chart", 15)} 28 ngày</div>
       <div class="heatmap-grid">${buildHeatmapCellsHtml(logs)}</div>
     </div>
   `;
 
   document.getElementById("heroQuickStudyBtn")?.addEventListener("click", () => {
-    if (bestDeckId) startStudySession(bestDeckId, "flashcard");
+    if (prog.total > 0) startStudySession("__all__", "mixed", false);
   });
 }
 
@@ -525,8 +564,8 @@ function renderDashboard() {
 
           <div class="unlock-bar">
             <div class="unlock-label">
-              <span class="row-inline" style="gap:5px">${icon(p.isTypingUnlocked ? "unlock" : "lock", 13)} Lượt Flashcard đầu</span>
-              <span class="${p.isTypingUnlocked ? "is-unlocked" : ""}">${p.seenOnce}/${p.total} • ${p.isTypingUnlocked ? "Đã mở khóa Điền từ" : "Đang khóa Điền từ"}</span>
+              <span class="row-inline" style="gap:5px">${icon(p.isTypingUnlocked ? "unlock" : "lock", 13)} Flashcard: ${p.seenOnce}/${p.total}</span>
+              <span class="${p.isTypingUnlocked ? "is-unlocked" : ""}">${p.isTypingUnlocked ? "Đã mở" : "Chưa mở"}</span>
             </div>
             <div class="progress-track">
               <div class="progress-fill ${p.isTypingUnlocked ? "is-complete" : ""}" style="width:${pct}%"></div>
@@ -534,40 +573,56 @@ function renderDashboard() {
           </div>
 
           <div class="deck-actions">
-            <button type="button" class="btn btn-primary" data-start-flash="${escapeHtml(deck.id)}" ${noCards ? "disabled" : ""}>
-              ${icon("cards", 15)} Học Flashcard
-            </button>
+            ${
+              p.seenOnce > 0
+                ? `<button type="button" class="btn btn-primary" data-start-mixed="${escapeHtml(deck.id)}" ${noCards ? "disabled" : ""}>
+                    ${icon("sparkles", 15)} Ôn tập SRS
+                  </button>`
+                : `<button type="button" class="btn btn-primary" data-start-flash="${escapeHtml(deck.id)}" ${noCards ? "disabled" : ""}>
+                    ${icon("cards", 15)} Học Flashcard
+                  </button>`
+            }
             <button type="button" class="btn ${p.isTypingUnlocked ? "btn-soft" : ""}" data-start-typing="${escapeHtml(deck.id)}" ${!p.isTypingUnlocked ? `disabled title="${escapeHtml(lockTitle)}"` : ""}>
-              ${icon(p.isTypingUnlocked ? "penLine" : "lock", 15)} Điền từ Tiếng Anh
+              ${icon(p.isTypingUnlocked ? "penLine" : "lock", 15)} Điền từ
             </button>
           </div>
 
-          <div class="deck-mode-strip" aria-label="Chế độ luyện tập bổ sung">
-            <button type="button" class="mode-pill-btn" data-start-dictation="${escapeHtml(deck.id)}" ${noCards ? "disabled" : ""} title="Nghe phát âm Oxford rồi gõ lại từ tiếng Anh">
+          <div class="deck-mode-strip ${p.seenOnce > 0 ? "is-four" : ""}" aria-label="Chế độ luyện tập">
+            ${
+              p.seenOnce > 0
+                ? `<button type="button" class="mode-pill-btn" data-start-flash="${escapeHtml(deck.id)}" ${noCards ? "disabled" : ""}>
+                    ${icon("cards", 14)} Lật thẻ
+                  </button>`
+                : ""
+            }
+            <button type="button" class="mode-pill-btn" data-start-dictation="${escapeHtml(deck.id)}" ${noCards ? "disabled" : ""}>
               ${icon("headphones", 14)} Nghe chép
             </button>
-            <button type="button" class="mode-pill-btn" data-start-quiz="${escapeHtml(deck.id)}" ${noCards ? "disabled" : ""} title="Trắc nghiệm nhanh 4 đáp án">
+            <button type="button" class="mode-pill-btn" data-start-quiz="${escapeHtml(deck.id)}" ${noCards ? "disabled" : ""}>
               ${icon("listChecks", 14)} Trắc nghiệm
             </button>
-            <button type="button" class="mode-pill-btn" data-start-pronounce="${escapeHtml(deck.id)}" ${noCards ? "disabled" : ""} title="Nói vào Micro để chấm điểm phát âm">
+            <button type="button" class="mode-pill-btn" data-start-pronounce="${escapeHtml(deck.id)}" ${noCards ? "disabled" : ""}>
               ${icon("mic", 14)} Luyện nói
             </button>
           </div>
 
           <div class="deck-footer-actions">
             <div class="row-inline" style="gap:10px">
-              <button type="button" class="link-btn" data-manage-deck="${escapeHtml(deck.id)}">${icon("bookOpen", 14)} Quản lý / Sửa từ</button>
-              <button type="button" class="link-btn" data-import-deck="${escapeHtml(deck.id)}" title="Nhập thêm từ bằng file vào bộ này">${icon("upload", 13)} Nhập file</button>
-              <button type="button" class="link-btn" data-rename-deck="${escapeHtml(deck.id)}" title="Đổi tên bộ thẻ">${icon("penLine", 13)} Đổi tên</button>
+              <button type="button" class="link-btn" data-manage-deck="${escapeHtml(deck.id)}">${icon("bookOpen", 14)} Quản lý</button>
+              <button type="button" class="link-btn" data-import-deck="${escapeHtml(deck.id)}">${icon("upload", 13)} Thêm file</button>
+              <button type="button" class="link-btn" data-rename-deck="${escapeHtml(deck.id)}">${icon("penLine", 13)} Đổi tên</button>
               ${p.buriedCount > 0 ? `<button type="button" class="link-btn" data-unbury-deck="${escapeHtml(deck.id)}">${icon("refresh", 13)} Bỏ hoãn (${p.buriedCount})</button>` : ""}
             </div>
-            <button type="button" class="link-btn is-danger" data-delete-deck="${escapeHtml(deck.id)}">${icon("trash", 14)} Xóa bộ</button>
+            <button type="button" class="link-btn is-danger" data-delete-deck="${escapeHtml(deck.id)}">${icon("trash", 14)} Xóa</button>
           </div>
         </article>
       `;
     })
     .join("");
 
+  grid.querySelectorAll("[data-start-mixed]").forEach((btn) => {
+    btn.addEventListener("click", () => startStudySession(btn.dataset.startMixed, "mixed"));
+  });
   grid.querySelectorAll("[data-start-flash]").forEach((btn) => {
     btn.addEventListener("click", () => startStudySession(btn.dataset.startFlash, "flashcard"));
   });
@@ -656,52 +711,46 @@ function renderStatsView() {
   root.innerHTML = `
     <div class="section-head">
       <div>
-        <h1 class="page-title">Thống kê &amp; Dự báo FSRS-6</h1>
-        <p class="page-sub">Theo dõi tỉ lệ nhớ dài hạn, khối lượng ôn 30 ngày tới, hiệu năng mô hình FSRS-6 và tự động gom nhóm các từ hay quên.</p>
+        <h1 class="page-title">Thống kê</h1>
       </div>
       <button type="button" class="btn btn-soft" id="openFsrsFromStatsBtn">
-        ${icon("cpu", 15)} Mở FSRS-6 Optimizer &amp; Cài đặt
+        ${icon("cpu", 15)} Tối ưu FSRS-6
       </button>
     </div>
 
     <div class="stats-bento">
       <div class="bento-tile">
-        <div class="stat-label">${icon("checkCircle", 15)} Tỉ lệ nhớ thực tế</div>
+        <div class="stat-label">${icon("checkCircle", 15)} Tỉ lệ nhớ</div>
         <div class="stat-value">${analytics.trueRetention}%</div>
-        <div class="stat-label">${analytics.totalReviews} lượt ôn tập</div>
+        <div class="stat-label">${analytics.totalReviews} lượt</div>
       </div>
       <div class="bento-tile">
-        <div class="stat-label">${icon("sparkles", 15)} Đã thuộc vững</div>
+        <div class="stat-label">${icon("sparkles", 15)} Thuộc vững</div>
         <div class="stat-value">${analytics.masteredCount}</div>
-        <div class="stat-label">Độ ổn định FSRS ≥ 21 ngày</div>
+        <div class="stat-label">Ổn định ≥ 21 ngày</div>
       </div>
       <div class="bento-tile">
-        <div class="stat-label">${icon("chart", 15)} Cần ôn 30 ngày tới</div>
+        <div class="stat-label">${icon("chart", 15)} 30 ngày tới</div>
         <div class="stat-value">${analytics.forecastTotal30}</div>
-        <div class="stat-label">Chưa tính ${analytics.newCount} thẻ mới</div>
+        <div class="stat-label">${analytics.newCount} thẻ mới</div>
       </div>
       <div class="bento-tile">
-        <div class="stat-label">${icon("flame", 15)} Chuỗi ngày học</div>
+        <div class="stat-label">${icon("flame", 15)} Chuỗi ngày</div>
         <div class="stat-value">${streak}</div>
-        <div class="stat-label">Ngày liên tiếp có ôn tập</div>
+        <div class="stat-label">ngày liên tiếp</div>
       </div>
     </div>
 
     <div class="chart-card">
       <div class="chart-head">
-        <div>
-          <h2>Động cơ bộ nhớ FSRS-6 (21 tham số)</h2>
-          <p class="page-sub" style="margin-top:2px">
-            Trạng thái tham số: <strong>${isPersonalized ? "Đã cá nhân hóa theo lịch sử học" : "Tham số chuẩn toàn cầu FSRS-6"}</strong>
-            • Cân bằng tải Fuzzing: <strong>${s.enableFuzz !== false ? "Đang bật" : "Đang tắt"}</strong>
-            • Mục tiêu nhớ: <strong>${Math.round((s.desiredRetention || 0.9) * 100)}%</strong>
-          </p>
-        </div>
+        <h2>FSRS-6</h2>
         <div class="row-inline">
-          <span class="count-chip">Độ ổn định TB <strong>${analytics.avgStability} ngày</strong></span>
+          <span class="count-chip"><strong>${isPersonalized ? "Cá nhân hóa" : "Chuẩn"}</strong></span>
+          <span class="count-chip">Mục tiêu <strong>${Math.round((s.desiredRetention || 0.9) * 100)}%</strong></span>
+          <span class="count-chip">Ổn định TB <strong>${analytics.avgStability}d</strong></span>
           <span class="count-chip">Độ khó TB <strong>${analytics.avgDifficulty || "—"}/10</strong></span>
-          ${analytics.suspendedCount ? `<span class="count-chip">Đang ẩn <strong>${analytics.suspendedCount}</strong></span>` : ""}
-          ${analytics.buriedCount ? `<span class="count-chip">Hoãn hôm nay <strong>${analytics.buriedCount}</strong></span>` : ""}
+          ${analytics.suspendedCount ? `<span class="count-chip">Ẩn <strong>${analytics.suspendedCount}</strong></span>` : ""}
+          ${analytics.buriedCount ? `<span class="count-chip">Hoãn <strong>${analytics.buriedCount}</strong></span>` : ""}
         </div>
       </div>
       ${buildMaturityBarHtml(analytics)}
@@ -709,8 +758,8 @@ function renderStatsView() {
 
     <div class="chart-card">
       <div class="chart-head">
-        <h2>Dự báo số thẻ cần ôn 30 ngày tới</h2>
-        <span class="source-badge">Hôm nay: ${analytics.forecast30[0].dueCount} thẻ</span>
+        <h2>Dự báo 30 ngày</h2>
+        <span class="source-badge">Hôm nay: ${analytics.forecast30[0].dueCount}</span>
       </div>
       <div class="forecast-bars" role="list" aria-label="Biểu đồ cột dự báo thẻ đến hạn trong 30 ngày tới">
         ${barsHtml}
@@ -725,12 +774,9 @@ function renderStatsView() {
 
     <div class="chart-card">
       <div class="chart-head">
-        <div>
-          <h2>Từ hay quên (Leech &amp; Độ khó cao)</h2>
-          <p class="page-sub" style="margin-top:2px">Tự động nhận diện các từ từng bấm "Học lại", quên nhiều lần hoặc có độ khó FSRS ≥ 6.8.</p>
-        </div>
+        <h2>Từ hay quên</h2>
         <button type="button" class="btn btn-primary" id="createLeechDeckBtn" ${!analytics.difficultCards.length ? "disabled" : ""}>
-          ${icon("sparkles", 15)} Gom từ hay quên thành bộ riêng (${analytics.difficultCards.length})
+          ${icon("sparkles", 15)} Gom thành bộ (${analytics.difficultCards.length})
         </button>
       </div>
 
@@ -740,10 +786,10 @@ function renderStatsView() {
               <table>
                 <thead>
                   <tr>
-                    <th>Từ vựng</th>
-                    <th>Nghĩa tiếng Việt</th>
-                    <th>Lần quên / Học lại</th>
-                    <th>Độ khó FSRS</th>
+                    <th>Từ</th>
+                    <th>Nghĩa</th>
+                    <th>Lần quên</th>
+                    <th>Độ khó</th>
                     <th></th>
                   </tr>
                 </thead>
@@ -771,7 +817,7 @@ function renderStatsView() {
                 </tbody>
               </table>
             </div>`
-          : `<div class="empty-state">Tuyệt vời! Hiện chưa có từ nào bị đánh dấu hay quên. Khi bạn bấm <strong>Học lại (Again)</strong> ở một từ trong lúc ôn, từ đó sẽ tự động xuất hiện ở đây để bạn gom thành bộ ôn riêng.</div>`
+          : `<div class="empty-state">Chưa có từ hay quên.</div>`
       }
     </div>
   `;
@@ -830,13 +876,14 @@ function buildQuizOptions(card, deckId, reverseDirection) {
 }
 
 function startStudySession(deckId, mode, practiceAll = false) {
-  const deck = getDeckById(deckId);
+  const isAll = deckId === "__all__";
+  const deck = isAll ? { id: "__all__", name: "Tất cả bộ từ" } : getDeckById(deckId);
   if (!deck) return;
-  const cards = getCards(deckId);
+  const cards = isAll ? getCards() : getCards(deckId);
   const settings = getSettings();
 
   let queue;
-  if (mode === "flashcard" || mode === "typing") {
+  if (mode === "mixed" || mode === "flashcard" || mode === "typing" || mode === "dictation" || mode === "quiz") {
     try {
       queue = buildStudyQueue(cards, mode, {
         dailyNewLimit: settings.dailyNewLimit || 30,
@@ -851,11 +898,25 @@ function startStudySession(deckId, mode, practiceAll = false) {
     queue = shuffle(cards.filter((c) => !isCardSuspended(c) && !isCardBuried(c)));
   }
 
+  const initialFormat =
+    mode === "mixed" && queue.length
+      ? pickSrsCardFormat(queue[0], {
+          enabledFormats: settings.srsReviewFormats,
+          prevFormat: null,
+          turnIndex: 0,
+        })
+      : mode === "mixed"
+        ? "flashcard"
+        : mode;
+
   stopActiveRecognition();
   studySession = {
     deckId,
     deckName: deck.name,
-    mode, // 'flashcard' | 'typing' | 'dictation' | 'quiz' | 'pronounce'
+    sessionMode: mode, // 'mixed' | 'flashcard' | 'typing' | 'dictation' | 'quiz' | 'pronounce'
+    mode: initialFormat,
+    turnIndex: 0,
+    lastCardFormat: null,
     queue,
     flipped: false,
     practiceAll,
@@ -884,8 +945,8 @@ function startStudySession(deckId, mode, practiceAll = false) {
     isTransitioning: false,
   };
 
-  if (mode === "quiz" && queue.length) {
-    studySession.quizOptions = buildQuizOptions(queue[0], deckId, false);
+  if (studySession.mode === "quiz" && queue.length) {
+    studySession.quizOptions = buildQuizOptions(queue[0], queue[0].deckId, false);
   }
 
   switchView("study");
@@ -1046,12 +1107,20 @@ async function triggerPronunciationCheck() {
 }
 
 const MODE_LABELS = {
-  flashcard: "Flashcard",
-  typing: "Điền từ Tiếng Anh",
-  dictation: "Nghe chép chính tả",
-  quiz: "Trắc nghiệm 4 đáp án",
-  pronounce: "Luyện phát âm",
+  mixed: "Ôn SRS",
+  flashcard: "Lật thẻ",
+  typing: "Điền từ",
+  dictation: "Nghe chép",
+  quiz: "Trắc nghiệm",
+  pronounce: "Luyện nói",
 };
+
+const SRS_FORMAT_META = [
+  { id: "flashcard", label: "Lật thẻ", ico: "cards" },
+  { id: "typing", label: "Điền từ", ico: "penLine" },
+  { id: "dictation", label: "Nghe chép", ico: "headphones" },
+  { id: "quiz", label: "Trắc nghiệm", ico: "listChecks" },
+];
 
 function renderStudyView() {
   const container = document.getElementById("studyContainer");
@@ -1062,20 +1131,38 @@ function renderStudyView() {
   }
   const kb = normalizeKeybindings(getSettings().keybindings);
   const accent = getSettings().audioAccent || "us";
-  const deckCards = getCards(studySession.deckId);
+  const deckCards = studySession.deckId === "__all__" ? getCards() : getCards(studySession.deckId);
   const deckProg = getDeckProgress(deckCards);
+  const enabledSrsFormats = normalizeSrsFormats(getSettings().srsReviewFormats);
 
   const unlockBanner = studySession.unlockedJustNow
     ? `
       <div class="unlock-banner">
-        <strong>Chúc mừng! Bạn đã hoàn thành lượt Flashcard đầu của bộ "${escapeHtml(studySession.deckName)}" và mở khóa chế độ Điền từ Tiếng Anh.</strong>
-        <button type="button" class="btn btn-primary btn-sm" id="jumpTypingBtn">Chuyển sang Điền từ Tiếng Anh ngay</button>
+        <strong>Đã mở khóa Điền từ cho "${escapeHtml(studySession.deckName)}"!</strong>
+        <button type="button" class="btn btn-primary btn-sm" id="jumpTypingBtn">Điền từ ngay</button>
       </div>
     `
     : "";
 
   const currentVol = Math.round(getAudioVolume() * 100);
   const autoPlayOn = getSettings().autoPlayAudio !== false;
+  const srsMixBarHtml =
+    studySession.sessionMode === "mixed" && studySession.queue.length
+      ? `
+        <div class="srs-mix-bar" role="group" aria-label="Hình thức ôn tập SRS">
+          <span class="srs-mix-label">Trộn từ cũ:</span>
+          <div class="srs-mix-chips">
+            ${SRS_FORMAT_META.map((fm) => {
+              const on = enabledSrsFormats.includes(fm.id);
+              return `<button type="button" class="srs-mix-chip ${on ? "is-on" : ""}" data-srs-fmt="${fm.id}" aria-pressed="${on}">
+                ${icon(fm.ico, 13)} ${fm.label}
+              </button>`;
+            }).join("")}
+          </div>
+        </div>
+      `
+      : "";
+
   const studyAudioBarHtml = studySession.queue.length
     ? `
       <div class="study-audio-toolbar">
@@ -1084,10 +1171,10 @@ function renderStudyView() {
           class="toggle-pill ${autoPlayOn ? "is-on" : ""}"
           id="studyAutoPlayToggle"
           aria-pressed="${autoPlayOn}"
-          title="${studySession.mode === "dictation" ? "Chế độ Nghe chép luôn tự đọc âm thanh" : "Bật hoặc tắt tự động phát âm mỗi khi chuyển sang từ mới"}"
+          title="${studySession.mode === "dictation" ? "Nghe chép luôn tự đọc" : "Tự phát âm khi sang từ mới"}"
         >
           ${icon(autoPlayOn ? "zap" : "volumeX", 14)}
-          <span>Tự đọc khi sang từ mới: <strong>${autoPlayOn ? "Bật" : "Tắt"}</strong></span>
+          <span>Tự đọc: <strong>${autoPlayOn ? "Bật" : "Tắt"}</strong></span>
         </button>
 
         <div class="volume-inline-group">
@@ -1095,8 +1182,8 @@ function renderStudyView() {
             type="button"
             class="volume-mute-btn"
             id="studyMuteBtn"
-            aria-label="${currentVol === 0 ? "Bật lại âm lượng" : "Tắt tiếng tạm thời"}"
-            title="${currentVol === 0 ? "Bật lại âm lượng" : "Tắt tiếng tạm thời"}"
+            aria-label="${currentVol === 0 ? "Bật âm" : "Tắt âm"}"
+            title="${currentVol === 0 ? "Bật âm" : "Tắt âm"}"
           >
             ${icon(volumeIconName(currentVol / 100), 15)}
           </button>
@@ -1108,7 +1195,7 @@ function renderStudyView() {
             max="100"
             step="5"
             value="${currentVol}"
-            aria-label="Âm lượng giọng đọc"
+            aria-label="Âm lượng"
           />
           <span class="volume-pct-badge" id="studyVolumePct">${currentVol}%</span>
         </div>
@@ -1121,15 +1208,15 @@ function renderStudyView() {
       <div class="study-meta">
         <span class="study-deck-name">${escapeHtml(studySession.deckName)}</span>
         <span class="pos-badge">${escapeHtml(MODE_LABELS[studySession.mode] || studySession.mode)}</span>
-        <span>Còn lại: <strong>${studySession.queue.length}</strong></span>
+        <span>Còn: <strong>${studySession.queue.length}</strong></span>
       </div>
       <div class="row-inline">
         ${
           studySession.queue.length
-            ? `<button type="button" class="btn btn-sm" id="studyBuryBtn" title="Hoãn thẻ này đến ngày mai">
+            ? `<button type="button" class="btn btn-sm" id="studyBuryBtn" title="Hoãn đến ngày mai">
                 ${icon("calendarPause", 14)} Hoãn <span class="kbd">${formatKeyCode(kb.bury)}</span>
               </button>
-              <button type="button" class="btn btn-sm" id="studySuspendBtn" title="Tạm ẩn thẻ cho tới khi bật lại trong Quản lý từ">
+              <button type="button" class="btn btn-sm" id="studySuspendBtn" title="Tạm ẩn thẻ">
                 ${icon("eyeOff", 14)} Ẩn <span class="kbd">${formatKeyCode(kb.suspend)}</span>
               </button>`
             : ""
@@ -1146,27 +1233,28 @@ function renderStudyView() {
         </button>
       </div>
     </div>
+    ${srsMixBarHtml}
     ${studyAudioBarHtml}
     ${unlockBanner}
   `;
 
   if (!studySession.queue.length) {
-    const canPracticeTyping = deckProg.isTypingUnlocked && deckProg.total > 0;
+    const canPracticeTyping = studySession.deckId !== "__all__" && deckProg.isTypingUnlocked && deckProg.total > 0;
     const quizSummary =
-      studySession.mode === "quiz" && studySession.reviewedCount > 0
-        ? ` Trả lời đúng <strong>${studySession.correctCount}/${studySession.reviewedCount}</strong> câu.`
+      studySession.sessionMode === "quiz" && studySession.reviewedCount > 0
+        ? ` Đúng <strong>${studySession.correctCount}/${studySession.reviewedCount}</strong>.`
         : "";
     container.innerHTML = `
       ${headerHtml}
       <div class="complete-card">
-        <h2 class="page-title">${studySession.reviewedCount > 0 ? "Hoàn thành phiên học!" : "Không có thẻ đến hạn"}</h2>
+        <h2 class="page-title">${studySession.reviewedCount > 0 ? "Hoàn thành!" : "Chưa có thẻ đến hạn"}</h2>
         <p class="page-sub">
-          Đã luyện ${studySession.reviewedCount} lượt trong phiên này.${quizSummary} Tiến độ lượt Flashcard đầu: <strong>${deckProg.seenOnce}/${deckProg.total}</strong>.
+          ${studySession.reviewedCount} lượt đã ôn.${quizSummary} Flashcard: <strong>${deckProg.seenOnce}/${deckProg.total}</strong>.
         </p>
         <div class="row-inline" style="justify-content:center">
-          ${canPracticeTyping ? `<button type="button" class="btn btn-primary" id="practiceAllTypingBtn">${icon("penLine", 15)} Luyện điền toàn bộ bộ từ</button>` : ""}
-          <button type="button" class="btn" id="practiceReplayBtn">${icon("refresh", 15)} Luyện lại chế độ này</button>
-          <button type="button" class="btn" id="doneBackDecksBtn">Về danh sách bộ từ</button>
+          <button type="button" class="btn btn-primary" id="practiceReplayBtn">${icon("refresh", 15)} Ôn lại toàn bộ</button>
+          ${canPracticeTyping ? `<button type="button" class="btn" id="practiceAllTypingBtn">${icon("penLine", 15)} Điền từ</button>` : ""}
+          <button type="button" class="btn" id="doneBackDecksBtn">Về bàn học</button>
         </div>
       </div>
     `;
@@ -1175,7 +1263,7 @@ function renderStudyView() {
       startStudySession(studySession.deckId, "typing", true);
     });
     container.querySelector("#practiceReplayBtn")?.addEventListener("click", () => {
-      startStudySession(studySession.deckId, studySession.mode, true);
+      startStudySession(studySession.deckId, studySession.sessionMode, true);
     });
     container.querySelector("#doneBackDecksBtn")?.addEventListener("click", () => {
       studySession = null;
@@ -1238,7 +1326,7 @@ function renderStudyView() {
               ${card.ipa ? `<div class="ipa">${escapeHtml(card.ipa)}</div>` : ""}
               ${audioBarHtml("Front")}
               <div id="speechFeedbackFront" style="width:100%;display:flex;justify-content:center">${!studySession.flipped ? buildSpeechFeedbackHtml() : ""}</div>
-              <span class="flip-hint">Nhấn thẻ hoặc <span class="kbd">${formatKeyCode(kb.flip)}</span> để lật 3D xem nghĩa</span>
+              <span class="flip-hint">Chạm hoặc <span class="kbd">${formatKeyCode(kb.flip)}</span></span>
             </div>
 
             <div class="card-face card-back">
@@ -1295,77 +1383,77 @@ function renderStudyView() {
           <span class="source-badge">${isDictation ? "Nghe phát âm Oxford rồi gõ lại" : "Điền từ Tiếng Anh"}</span>
         </div>
 
+          ${
+            isDictation
+              ? `<div class="dictation-emblem">${icon("headphones", 30)}</div>
+                 <div class="audio-controls">
+                   <button type="button" class="btn btn-primary" id="playUsBtnMain">${icon("volume", 16)} US <span class="kbd kbd-on-primary">${formatKeyCode(kb.playUs)}</span></button>
+                   <button type="button" class="btn" id="playUkBtnMain">${icon("volume", 15)} UK <span class="kbd">${formatKeyCode(kb.playUk)}</span></button>
+                   <button type="button" class="btn btn-soft" id="playSlowBtnMain">${icon("turtle", 15)} 0.75x <span class="kbd">${formatKeyCode(kb.slowAudio)}</span></button>
+                 </div>
+                 ${
+                   studySession.dictationShowMeaning || studySession.typingChecked
+                     ? `<p class="meaning-vi" style="font-size:21px">${escapeHtml(card.meaning)}</p>`
+                     : `<button type="button" class="link-btn" id="toggleDictMeaningBtn">Xem nghĩa</button>`
+                 }`
+              : `${card.imageUrl ? `<div class="card-image-wrap"><img src="${escapeHtml(card.imageUrl)}" alt="" referrerpolicy="no-referrer" onerror="this.parentElement.remove()" /></div>` : ""}
+                 <h2 class="meaning-vi">${escapeHtml(card.meaning)}</h2>
+                 ${maskedExample ? `<p class="example-line">"${escapeHtml(maskedExample)}"</p>` : ""}`
+          }
+
+          ${hintText ? `<div class="hint-box">${escapeHtml(hintText)}</div>` : ""}
+
+          <form id="typingForm" class="typing-form" autocomplete="off">
+            <input
+              id="typingAnswerInput"
+              class="typing-input"
+              type="text"
+              placeholder="${isDictation ? "Gõ từ vừa nghe..." : "Gõ từ tiếng Anh..."}"
+              value="${escapeHtml(studySession.typingInputValue)}"
+              autocomplete="off"
+              autocapitalize="off"
+              spellcheck="false"
+              ${studySession.typingChecked ? "readonly" : ""}
+            />
+            ${studySession.typingChecked ? "" : `<button type="submit" class="btn btn-primary">Kiểm tra</button>`}
+          </form>
+
+          ${
+            !studySession.typingChecked
+              ? `<div class="row-inline">
+                  <button type="button" class="btn btn-sm" id="typingHintBtn">Gợi ý <span class="kbd">${formatKeyCode(kb.hint)}</span></button>
+                  <button type="button" class="btn btn-sm" id="typingRevealBtn">Đáp án <span class="kbd">${formatKeyCode(kb.revealAnswer)}</span></button>
+                </div>`
+              : `<div class="typing-feedback ${studySession.typingCorrect ? "is-correct" : "is-wrong"}">
+                  <strong>${studySession.typingCorrect ? "Chính xác!" : "Chưa đúng"}</strong>
+                  <div class="diff-chars">${
+                    studySession.typingCorrect
+                      ? escapeHtml(card.word)
+                      : buildCharDiffHtml(studySession.typingInputValue, card.word)
+                  }</div>
+                  <div style="font-size:14.5px"><strong>${escapeHtml(card.word)}</strong> ${card.ipa ? `<span class="ipa">${escapeHtml(card.ipa)}</span>` : ""}</div>
+                  <div style="margin-top:10px">${audioBarHtml("Post")}</div>
+                </div>
+                ${buildSpeechFeedbackHtml()}
+                ${buildRichDetailsHtml(card)}`
+          }
+        </div>
+
         ${
-          isDictation
-            ? `<div class="dictation-emblem">${icon("headphones", 30)}</div>
-               <div class="audio-controls">
-                 <button type="button" class="btn btn-primary" id="playUsBtnMain">${icon("volume", 16)} Nghe chuẩn (US) <span class="kbd kbd-on-primary">${formatKeyCode(kb.playUs)}</span></button>
-                 <button type="button" class="btn" id="playUkBtnMain">${icon("volume", 15)} Anh–Anh (UK) <span class="kbd">${formatKeyCode(kb.playUk)}</span></button>
-                 <button type="button" class="btn btn-soft" id="playSlowBtnMain">${icon("turtle", 15)} Nghe chậm 0.75x <span class="kbd">${formatKeyCode(kb.slowAudio)}</span></button>
-               </div>
-               ${
-                 studySession.dictationShowMeaning || studySession.typingChecked
-                   ? `<p class="meaning-vi" style="font-size:21px">${escapeHtml(card.meaning)}</p>`
-                   : `<button type="button" class="link-btn" id="toggleDictMeaningBtn">Hiện gợi ý nghĩa tiếng Việt</button>`
-               }`
-            : `${card.imageUrl ? `<div class="card-image-wrap"><img src="${escapeHtml(card.imageUrl)}" alt="" referrerpolicy="no-referrer" onerror="this.parentElement.remove()" /></div>` : ""}
-               <h2 class="meaning-vi">${escapeHtml(card.meaning)}</h2>
-               ${maskedExample ? `<p class="example-line">"${escapeHtml(maskedExample)}"</p>` : ""}`
-        }
-
-        ${hintText ? `<div class="hint-box">${escapeHtml(hintText)}</div>` : ""}
-
-        <form id="typingForm" class="typing-form" autocomplete="off">
-          <input
-            id="typingAnswerInput"
-            class="typing-input"
-            type="text"
-            placeholder="${isDictation ? "Gõ chính xác từ bạn vừa nghe..." : "Nhập từ tiếng Anh..."}"
-            value="${escapeHtml(studySession.typingInputValue)}"
-            autocomplete="off"
-            autocapitalize="off"
-            spellcheck="false"
-            ${studySession.typingChecked ? "readonly" : ""}
-          />
-          ${studySession.typingChecked ? "" : `<button type="submit" class="btn btn-primary">Kiểm tra</button>`}
-        </form>
-
-        ${
-          !studySession.typingChecked
-            ? `<div class="row-inline">
-                <button type="button" class="btn btn-sm" id="typingHintBtn">Gợi ý chữ cái <span class="kbd">${formatKeyCode(kb.hint)}</span></button>
-                <button type="button" class="btn btn-sm" id="typingRevealBtn">Xem đáp án <span class="kbd">${formatKeyCode(kb.revealAnswer)}</span></button>
-              </div>`
-            : `<div class="typing-feedback ${studySession.typingCorrect ? "is-correct" : "is-wrong"}">
-                <strong>${studySession.typingCorrect ? "Chính xác!" : "Chưa chính xác"}</strong>
-                <div class="diff-chars">${
-                  studySession.typingCorrect
-                    ? escapeHtml(card.word)
-                    : buildCharDiffHtml(studySession.typingInputValue, card.word)
-                }</div>
-                <div style="font-size:14.5px">Đáp án chuẩn: <strong>${escapeHtml(card.word)}</strong> ${card.ipa ? `<span class="ipa">${escapeHtml(card.ipa)}</span>` : ""}</div>
-                <div style="margin-top:10px">${audioBarHtml("Post")}</div>
+          studySession.typingChecked
+            ? `<div class="rating-bar">
+                ${RATING_META.map(
+                  (r) => `
+                  <button type="button" class="rate-btn ${studySession.suggestedRating === r.value ? "is-recommended" : ""}" data-rating="${r.value}">
+                    <span class="rate-interval">${escapeHtml(previews[r.value].label)}</span>
+                    <span class="rate-label">${r.label}</span>
+                    <span class="kbd">${formatKeyCode(kb[r.kbKey])}</span>
+                  </button>`
+                ).join("")}
               </div>
-              ${buildSpeechFeedbackHtml()}
-              ${buildRichDetailsHtml(card)}`
+              <p class="page-sub" style="text-align:center;margin:10px auto 0"><span class="kbd">Enter</span> xác nhận • <span class="kbd">${formatKeyCode(kb.rateAgain)}</span>–<span class="kbd">${formatKeyCode(kb.rateEasy)}</span> đánh giá</p>`
+            : ""
         }
-      </div>
-
-      ${
-        studySession.typingChecked
-          ? `<div class="rating-bar">
-              ${RATING_META.map(
-                (r) => `
-                <button type="button" class="rate-btn ${studySession.suggestedRating === r.value ? "is-recommended" : ""}" data-rating="${r.value}">
-                  <span class="rate-interval">${escapeHtml(previews[r.value].label)}</span>
-                  <span class="rate-label">${r.label}</span>
-                  <span class="kbd">${formatKeyCode(kb[r.kbKey])}</span>
-                </button>`
-              ).join("")}
-            </div>
-            <p class="page-sub" style="text-align:center;margin:10px auto 0">Nhấn <span class="kbd">Enter</span> để xác nhận mức gợi ý đang đóng khung hoặc bấm <span class="kbd">${formatKeyCode(kb.rateAgain)}</span>–<span class="kbd">${formatKeyCode(kb.rateEasy)}</span>.</p>`
-          : ""
-      }
     `;
 
     bindStudyChrome();
@@ -1442,13 +1530,25 @@ function renderStudyView() {
 
         ${
           answered
-            ? `${buildRichDetailsHtml(card)}
-               <button type="button" class="btn btn-primary" id="quizNextBtn">
-                 Câu tiếp theo ${icon("arrowRight", 15)} <span class="kbd kbd-on-primary">Enter</span>
-               </button>`
-            : `<p class="page-sub" style="margin:0">Chọn đáp án đúng hoặc nhấn phím <span class="kbd">1</span>–<span class="kbd">4</span>.</p>`
+            ? `${buildRichDetailsHtml(card)}`
+            : `<p class="page-sub" style="margin:0">Phím <span class="kbd">1</span>–<span class="kbd">4</span></p>`
         }
       </div>
+      ${
+        answered
+          ? `<div class="rating-bar rating-bar-enter">
+              ${RATING_META.map(
+                (r) => `
+                <button type="button" class="rate-btn ${studySession.suggestedRating === r.value ? "is-recommended" : ""}" data-rating="${r.value}">
+                  <span class="rate-interval">${escapeHtml(previews[r.value].label)}</span>
+                  <span class="rate-label">${r.label}</span>
+                  <span class="kbd">${formatKeyCode(kb[r.kbKey])}</span>
+                </button>`
+              ).join("")}
+            </div>
+            <p class="page-sub" style="text-align:center;margin:10px auto 0"><span class="kbd">Enter</span> xác nhận • <span class="kbd">${formatKeyCode(kb.rateAgain)}</span>–<span class="kbd">${formatKeyCode(kb.rateEasy)}</span> đánh giá</p>`
+          : ""
+      }
     `;
 
     bindStudyChrome();
@@ -1456,13 +1556,15 @@ function renderStudyView() {
     container.querySelector("#toggleQuizDirBtn")?.addEventListener("click", () => {
       if (answered) return;
       studySession.quizReverse = !studySession.quizReverse;
-      studySession.quizOptions = buildQuizOptions(card, studySession.deckId, studySession.quizReverse);
+      studySession.quizOptions = buildQuizOptions(card, card.deckId, studySession.quizReverse);
       renderStudyView();
     });
     container.querySelectorAll("[data-quiz-opt]").forEach((btn) => {
       btn.addEventListener("click", () => selectQuizOption(Number(btn.dataset.quizOpt)));
     });
-    container.querySelector("#quizNextBtn")?.addEventListener("click", advanceQuizCard);
+    container.querySelectorAll("[data-rating]").forEach((btn) => {
+      btn.addEventListener("click", () => rateCurrentCard(Number(btn.dataset.rating)));
+    });
   } else if (studySession.mode === "pronounce") {
     const supported = isSpeechRecognitionSupported();
     container.innerHTML = `
@@ -1493,10 +1595,10 @@ function renderStudyView() {
         <div class="page-sub" style="margin:0">
           ${
             !supported
-              ? "Trình duyệt hiện tại không hỗ trợ Web Speech API (khuyên dùng Chrome hoặc Edge)."
+              ? "Trình duyệt chưa hỗ trợ mic (dùng Chrome/Edge)."
               : studySession.speechListening
-                ? "Đang nghe... hãy đọc rõ từ trên vào micro"
-                : `Bấm Micro hoặc nhấn <span class="kbd">${formatKeyCode(kb.pronounce)}</span> rồi đọc to từ "${escapeHtml(card.word)}"`
+                ? "Đang nghe..."
+                : `Nhấn mic hoặc <span class="kbd">${formatKeyCode(kb.pronounce)}</span> để đọc`
           }
         </div>
 
@@ -1606,14 +1708,50 @@ function bindStudyChrome() {
   });
 
   // Quick audio toolbar bindings
+  container.querySelectorAll("[data-srs-fmt]").forEach((btn) => {
+    btn.addEventListener("click", () => {
+      const fmt = btn.dataset.srsFmt;
+      const current = normalizeSrsFormats(getSettings().srsReviewFormats);
+      let next;
+      if (current.includes(fmt)) {
+        if (current.length <= 1) {
+          showToast("Cần bật ít nhất 1 hình thức ôn SRS.", "info");
+          return;
+        }
+        next = current.filter((f) => f !== fmt);
+      } else {
+        next = [...current, fmt];
+      }
+      updateSettings({ srsReviewFormats: normalizeSrsFormats(next) });
+      if (studySession && studySession.queue.length) {
+        const curCard = studySession.queue[0];
+        if ((curCard.flashcardSeenCount || 0) >= 1 && !next.includes(studySession.mode)) {
+          resetStudyCardTransientState();
+          studySession.mode = pickSrsCardFormat(curCard, {
+            enabledFormats: next,
+            prevFormat: studySession.mode,
+            turnIndex: studySession.turnIndex,
+          });
+          if (studySession.mode === "quiz") {
+            studySession.quizOptions = buildQuizOptions(curCard, curCard.deckId, studySession.quizReverse);
+          }
+          renderStudyView();
+          maybeAutoPlayCurrentCard();
+          return;
+        }
+      }
+      renderStudyView();
+    });
+  });
+
   container.querySelector("#studyAutoPlayToggle")?.addEventListener("click", (e) => {
     const next = getSettings().autoPlayAudio === false;
     updateSettings({ autoPlayAudio: next });
     const btn = e.currentTarget;
     btn.classList.toggle("is-on", next);
     btn.setAttribute("aria-pressed", String(next));
-    btn.innerHTML = `${icon(next ? "zap" : "volumeX", 14)} <span>Tự đọc khi sang từ mới: <strong>${next ? "Bật" : "Tắt"}</strong></span>`;
-    showToast(next ? "Đã bật tự động đọc từ khi sang từ mới." : "Đã tắt tự động đọc từ khi sang từ mới.", "info");
+    btn.innerHTML = `${icon(next ? "zap" : "volumeX", 14)} <span>Tự đọc: <strong>${next ? "Bật" : "Tắt"}</strong></span>`;
+    showToast(next ? "Đã bật tự đọc." : "Đã tắt tự đọc.", "info");
   });
 
   const volRange = container.querySelector("#studyVolumeRange");
@@ -1658,14 +1796,29 @@ function resetStudyCardTransientState() {
   studySession.typingHintLevel = 0;
   studySession.dictationShowMeaning = false;
   studySession.quizSelectedIdx = -1;
+  studySession.suggestedRating = RATING.GOOD;
   studySession.speechListening = false;
   studySession.speechInterim = "";
   studySession.speechResult = null;
   studySession.speechError = "";
-  if (studySession.mode === "quiz" && studySession.queue.length) {
+}
+
+function resolveNextCardMode() {
+  if (!studySession || !studySession.queue.length) return;
+  const nextCard = studySession.queue[0];
+  if (studySession.sessionMode === "mixed") {
+    studySession.mode = pickSrsCardFormat(nextCard, {
+      enabledFormats: getSettings().srsReviewFormats,
+      prevFormat: studySession.lastCardFormat,
+      turnIndex: studySession.turnIndex,
+    });
+  } else {
+    studySession.mode = studySession.sessionMode;
+  }
+  if (studySession.mode === "quiz") {
     studySession.quizOptions = buildQuizOptions(
-      studySession.queue[0],
-      studySession.deckId,
+      nextCard,
+      nextCard.deckId,
       studySession.quizReverse
     );
   }
@@ -1677,13 +1830,18 @@ function buryCurrentCard() {
   animateCardExitThen("card-exit-next", () => {
     const card = studySession.queue.shift();
     const prevCard = structuredClone(card);
+    const prevMode = studySession.mode;
+    const prevTurnIndex = studySession.turnIndex;
     buryCardUntilTomorrow(card.id);
-    studySession.history.push({ prevCard, logId: null, action: "bury" });
+    studySession.history.push({ prevCard, logId: null, action: "bury", prevMode, prevTurnIndex });
+    studySession.lastCardFormat = prevMode;
+    studySession.turnIndex += 1;
     resetStudyCardTransientState();
+    resolveNextCardMode();
     studySession.cardEnterAnim = "next";
     renderStudyView();
     maybeAutoPlayCurrentCard();
-    showToast(`Đã hoãn "${card.word}" đến ngày mai.`, "info");
+    showToast(`Đã hoãn "${card.word}" đến mai.`, "info");
   });
 }
 
@@ -1693,13 +1851,18 @@ function suspendCurrentCard() {
   animateCardExitThen("card-exit-next", () => {
     const card = studySession.queue.shift();
     const prevCard = structuredClone(card);
+    const prevMode = studySession.mode;
+    const prevTurnIndex = studySession.turnIndex;
     toggleSuspendCard(card.id);
-    studySession.history.push({ prevCard, logId: null, action: "suspend" });
+    studySession.history.push({ prevCard, logId: null, action: "suspend", prevMode, prevTurnIndex });
+    studySession.lastCardFormat = prevMode;
+    studySession.turnIndex += 1;
     resetStudyCardTransientState();
+    resolveNextCardMode();
     studySession.cardEnterAnim = "next";
     renderStudyView();
     maybeAutoPlayCurrentCard();
-    showToast(`Đã tạm ẩn "${card.word}". Có thể bật lại trong Quản lý từ.`, "info");
+    showToast(`Đã ẩn "${card.word}".`, "info");
   });
 }
 
@@ -1708,35 +1871,13 @@ function selectQuizOption(idx) {
   const opt = studySession.quizOptions[idx];
   if (!opt) return;
   const card = studySession.queue[0];
-  const prevCard = structuredClone(card);
-  const now = Date.now();
-  const rating = opt.isCorrect ? RATING.GOOD : RATING.AGAIN;
-  const updated = scheduleCard(
-    card,
-    rating,
-    now,
-    getSettings().desiredRetention || 0.9,
-    "quiz",
-    getFsrsOpts(true)
-  );
-  const log = {
-    id: uid("log"),
-    cardId: card.id,
-    deckId: card.deckId,
-    mode: "quiz",
-    rating,
-    stateBefore: prevCard.fsrs?.state || "new",
-    dueBefore: prevCard.fsrs?.dueAt || now,
-    scheduledDays: updated.fsrs.scheduledDays || 0,
-    reviewedAt: now,
-  };
-  saveCard(updated, log);
-  studySession.history.push({ prevCard, logId: log.id });
   studySession.quizSelectedIdx = idx;
-  studySession.reviewedCount += 1;
+  studySession.suggestedRating = opt.isCorrect ? RATING.GOOD : RATING.AGAIN;
   if (opt.isCorrect) {
     studySession.correctCount += 1;
     burstFromElement(document.getElementById("activeCardWrapper"), "good", true);
+  } else {
+    burstFromElement(document.getElementById("activeCardWrapper"), "again", false);
   }
   playWordAudio(card, getSettings().audioAccent || "us");
   renderStudyView();
@@ -1744,21 +1885,9 @@ function selectQuizOption(idx) {
 
 function advanceQuizCard() {
   if (!studySession || studySession.mode !== "quiz" || studySession.isTransitioning) return;
-  burstFromElement(document.getElementById("activeCardWrapper"), "flip", false);
-  animateCardExitThen("card-exit-next", () => {
-    studySession.queue.shift();
-    studySession.quizSelectedIdx = -1;
-    if (studySession.queue.length) {
-      studySession.quizOptions = buildQuizOptions(
-        studySession.queue[0],
-        studySession.deckId,
-        studySession.quizReverse
-      );
-    }
-    studySession.cardEnterAnim = "next";
-    renderStudyView();
-    maybeAutoPlayCurrentCard();
-  });
+  if (studySession.quizSelectedIdx >= 0) {
+    rateCurrentCard(studySession.suggestedRating);
+  }
 }
 
 function toggleFlip() {
@@ -1861,7 +1990,10 @@ function rateCurrentCard(rating) {
   animateCardExitThen(exitClass, () => {
     const card = studySession.queue.shift();
     const prevCard = structuredClone(card);
-    const wasUnlocked = getDeckProgress(getCards(studySession.deckId)).isTypingUnlocked;
+    const prevMode = studySession.mode;
+    const prevTurnIndex = studySession.turnIndex;
+    const cardDeckId = card.deckId;
+    const wasUnlocked = getDeckProgress(getCards(cardDeckId)).isTypingUnlocked;
 
     const now = Date.now();
     const updated = scheduleCard(
@@ -1869,14 +2001,14 @@ function rateCurrentCard(rating) {
       rating,
       now,
       getSettings().desiredRetention || 0.9,
-      studySession.mode,
+      prevMode,
       getFsrsOpts(true)
     );
     const log = {
       id: uid("log"),
       cardId: card.id,
-      deckId: card.deckId,
-      mode: studySession.mode,
+      deckId: cardDeckId,
+      mode: prevMode,
       rating,
       stateBefore: prevCard.fsrs?.state || "new",
       dueBefore: prevCard.fsrs?.dueAt || now,
@@ -1884,7 +2016,7 @@ function rateCurrentCard(rating) {
       reviewedAt: now,
     };
     saveCard(updated, log);
-    studySession.history.push({ prevCard, logId: log.id });
+    studySession.history.push({ prevCard, logId: log.id, prevMode, prevTurnIndex });
     studySession.reviewedCount += 1;
 
     if (
@@ -1896,26 +2028,21 @@ function rateCurrentCard(rating) {
       studySession.queue.splice(insertAt, 0, updated);
     }
 
-    const nowUnlocked = getDeckProgress(getCards(studySession.deckId)).isTypingUnlocked;
-    if (!wasUnlocked && nowUnlocked && studySession.mode === "flashcard") {
+    const nowUnlocked = getDeckProgress(getCards(cardDeckId)).isTypingUnlocked;
+    if (!wasUnlocked && nowUnlocked && prevMode === "flashcard" && studySession.deckId !== "__all__") {
       studySession.unlockedJustNow = true;
-      showToast("Đã mở khóa chế độ Điền từ Tiếng Anh cho bộ từ này!", "success");
+      showToast("Đã mở khóa Điền từ!", "success");
       triggerBurst(window.innerWidth / 2, window.innerHeight * 0.4, {
         preset: "unlock",
         ring: true,
       });
+      triggerShaderPulse(window.innerWidth / 2, window.innerHeight * 0.4, 1.35);
     }
 
-    studySession.flipped = false;
-    studySession.typingChecked = false;
-    studySession.typingInputValue = "";
-    studySession.typingCorrect = false;
-    studySession.typingHintLevel = 0;
-    studySession.dictationShowMeaning = false;
-    studySession.speechListening = false;
-    studySession.speechInterim = "";
-    studySession.speechResult = null;
-    studySession.speechError = "";
+    studySession.lastCardFormat = prevMode;
+    studySession.turnIndex += 1;
+    resetStudyCardTransientState();
+    resolveNextCardMode();
     studySession.cardEnterAnim = "next";
 
     renderStudyView();
@@ -1934,9 +2061,18 @@ function undoLastReview() {
     studySession.reviewedCount = Math.max(0, studySession.reviewedCount - 1);
   }
   resetStudyCardTransientState();
+  if (last.prevMode) studySession.mode = last.prevMode;
+  if (typeof last.prevTurnIndex === "number") studySession.turnIndex = last.prevTurnIndex;
+  if (studySession.mode === "quiz") {
+    studySession.quizOptions = buildQuizOptions(
+      last.prevCard,
+      last.prevCard.deckId,
+      studySession.quizReverse
+    );
+  }
   studySession.cardEnterAnim = "undo";
   renderStudyView();
-  showToast(last.action === "bury" ? "Đã hoàn tác hoãn thẻ." : last.action === "suspend" ? "Đã bỏ ẩn thẻ." : "Đã hoàn tác thẻ vừa đánh giá.");
+  showToast(last.action === "bury" ? "Đã bỏ hoãn." : last.action === "suspend" ? "Đã bỏ ẩn." : "Đã hoàn tác.");
 }
 
 /* ==================== IMPORT VOCABULARY ==================== */
@@ -2198,6 +2334,9 @@ async function runImport() {
 /* ==================== ARCADE ==================== */
 function renderArcadeMenu() {
   if (arcade) arcade.destroy();
+  setShader3DPaused(false);
+  setShaderGradientPaused(false);
+  setLiquidLogoPaused(false);
   const viewEl = document.getElementById("viewArcade");
   destroyGlassTree(viewEl);
   const select = document.getElementById("arcadeDeckSelect");
@@ -2216,6 +2355,7 @@ function renderArcadeMenu() {
   document.getElementById("recordScramble").textContent = `Kỷ lục: ${hs.scramble || 0}`;
   document.getElementById("arcadeMenu").hidden = false;
   document.getElementById("arcadeStage").hidden = true;
+  window.Container?.setLiveSyncPaused?.(false);
   requestAnimationFrame(() => {
     document
       .getElementById("arcadeMenu")
@@ -2224,17 +2364,33 @@ function renderArcadeMenu() {
   });
 }
 
-/* ==================== MODALS (Animate UI + Liquid Glass) ==================== */
-function openModal(html) {
+/* ==================== MODALS (Animate UI + Unified FX Cleanup) ==================== */
+function cleanupModalFX() {
+  if (modalR3F) {
+    try { modalR3F.unmount(); } catch { /* ignore */ }
+    modalR3F = null;
+  }
+  if (modalGlassPreview) {
+    try { modalGlassPreview.destroy(); } catch { /* ignore */ }
+    modalGlassPreview = null;
+  }
+  if (modalLogoCtrl) {
+    try { modalLogoCtrl.destroy(); } catch { /* ignore */ }
+    modalLogoCtrl = null;
+  }
+}
+
+function openModal(html, opts = {}) {
   const backdrop = document.getElementById("modalBackdrop");
   const card = document.getElementById("modalCard");
   modalSessionId += 1;
+  cleanupModalFX();
   const wasHidden = backdrop.hidden;
   destroyGlassTree(card);
+  card.classList.toggle("is-settings", Boolean(opts.wide));
   card.innerHTML = html;
   backdrop.hidden = false;
   requestAnimationFrame(() => {
-    applyLiquidGlass(card, "modal");
     if (wasHidden) {
       animateDialogOpen(backdrop, card);
     }
@@ -2246,10 +2402,12 @@ function closeModal() {
   const card = document.getElementById("modalCard");
   if (!backdrop || backdrop.hidden) return;
   captureBindingAction = null;
+  cleanupModalFX();
   const sid = ++modalSessionId;
   animateDialogClose(backdrop, card).then(() => {
     if (sid !== modalSessionId) return;
     destroyGlassTree(card);
+    card.classList.remove("is-settings");
     backdrop.hidden = true;
   });
 }
@@ -2634,59 +2792,410 @@ function openManageDeckModal(deckId) {
   });
 }
 
-function openSettingsModal(activeTab = "shortcuts") {
+function openSettingsModal(activeTab = "glass", opts = {}) {
+  if (opts.syncSubtab) settingsSyncSubtab = opts.syncSubtab;
   const s = getSettings();
   const kb = normalizeKeybindings(s.keybindings);
   const retPct = Math.round((s.desiredRetention || 0.9) * 100);
   const weights = normalizeWeights(s.fsrsWeights);
-  const { sequences, sampleCount } = extractTrainingSequences(getReviewLogs());
-  const evalNow = sampleCount > 0 ? evaluateWeights(sequences, weights) : null;
+  const { sampleCount } = extractTrainingSequences(getReviewLogs());
+  const evalNow = sampleCount > 0 ? evaluateWeights(extractTrainingSequences(getReviewLogs()).sequences, weights) : null;
 
   openModal(`
     <div class="modal-head">
-      <h2>Cài đặt học &amp; FSRS-6</h2>
+      <h2>Cài đặt</h2>
       <button type="button" class="btn btn-sm" id="closeModalBtn">Đóng</button>
     </div>
 
-    <div class="tabs">
+    <div class="settings-tabs" role="tablist">
+      <button type="button" class="tab-btn ${activeTab === "glass" ? "is-active" : ""}" data-set-tab="glass">
+        ${icon("sparkles", 13)} Kính lỏng
+      </button>
+      <button type="button" class="tab-btn ${activeTab === "appearance" ? "is-active" : ""}" data-set-tab="appearance">
+        ${icon("palette", 13)} Nền &amp; FX
+      </button>
+      <button type="button" class="tab-btn ${activeTab === "studio3d" ? "is-active" : ""}" data-set-tab="studio3d">
+        ${icon("box", 13)} Studio 3D
+      </button>
       <button type="button" class="tab-btn ${activeTab === "shortcuts" ? "is-active" : ""}" data-set-tab="shortcuts">
-        ${icon("keyboard", 14)} Phím tắt &amp; Âm thanh
+        ${icon("keyboard", 13)} Âm &amp; Phím
       </button>
       <button type="button" class="tab-btn ${activeTab === "fsrs" ? "is-active" : ""}" data-set-tab="fsrs">
-        ${icon("cpu", 14)} FSRS-6 Nâng cao
+        ${icon("cpu", 13)} FSRS-6
+      </button>
+      <button type="button" class="tab-btn ${activeTab === "sync" ? "is-active" : ""}" data-set-tab="sync">
+        ${icon("refresh", 13)} Đồng bộ
       </button>
     </div>
 
     <div id="settingsTabBody"></div>
-  `);
+  `, { wide: true });
 
+  const mySid = modalSessionId;
   document.getElementById("closeModalBtn").addEventListener("click", closeModal);
   document.querySelectorAll("[data-set-tab]").forEach((btn) => {
-    btn.addEventListener("click", () => openSettingsModal(btn.dataset.setTab));
+    btn.addEventListener("click", () => {
+      captureBindingAction = null;
+      openSettingsModal(btn.dataset.setTab);
+    });
   });
 
   const body = document.getElementById("settingsTabBody");
-  if (activeTab === "shortcuts") {
+
+  if (activeTab === "glass") {
+    const gp = getGlassParams();
+    const sliderDefs = [
+      { key: "bevelWidth", label: "Độ dày viền", min: 0.08, max: 0.44, step: 0.01, digits: 2 },
+      { key: "blurRadius", label: "Độ mờ kính", min: 0.5, max: 14, step: 0.1, digits: 1 },
+      { key: "tintOpacity", label: "Độ đục", min: 0, max: 0.5, step: 0.01, digits: 2 },
+      { key: "edgeIntensity", label: "Khúc xạ mép", min: 0, max: 0.08, step: 0.002, digits: 3 },
+      { key: "rimIntensity", label: "Ánh viền", min: 0, max: 0.16, step: 0.005, digits: 3 },
+      { key: "chromaticAberration", label: "Tán sắc RGB", min: 0, max: 0.45, step: 0.01, digits: 2 },
+      { key: "specularIntensity", label: "Bóng phản quang", min: 0.2, max: 1.8, step: 0.05, digits: 2 },
+      { key: "saturation", label: "Bão hòa màu", min: 0.8, max: 1.9, step: 0.02, digits: 2 },
+      { key: "cornerBoost", label: "Khúc xạ góc", min: 0, max: 0.07, step: 0.002, digits: 3 },
+      { key: "rippleEffect", label: "Gợn sóng", min: 0, max: 0.25, step: 0.01, digits: 2 },
+    ];
+    body.innerHTML = `
+      <div style="display:flex;flex-direction:column;gap:14px">
+        <div class="settings-section-head">
+          <label class="row-inline" style="cursor:pointer;font-size:14px">
+            <input type="checkbox" id="lgEnableToggle" ${gp.enabled !== false ? "checked" : ""} />
+            <strong>Bật kính lỏng WebGL</strong>
+          </label>
+          <div class="row-inline" style="gap:6px">
+            ${Object.values(GLASS_PRESETS)
+              .map(
+                (p) => `<button type="button" class="srs-mix-chip ${gp.preset === p.id ? "is-on" : ""}" data-glass-preset="${p.id}">${escapeHtml(p.label)}</button>`
+              )
+              .join("")}
+          </div>
+        </div>
+
+        <div id="settingsGlassMockupHost"></div>
+
+        <div class="settings-section-card">
+          <div class="fx-slider-grid">
+            ${sliderDefs
+              .map(
+                (d) => `
+              <label class="fx-slider-row">
+                <span class="fx-slider-head"><span>${d.label}</span><strong id="lgVal_${d.key}">${Number(gp[d.key]).toFixed(d.digits)}</strong></span>
+                <input type="range" data-lg-key="${d.key}" data-lg-digits="${d.digits}" min="${d.min}" max="${d.max}" step="${d.step}" value="${gp[d.key]}" />
+              </label>`
+              )
+              .join("")}
+          </div>
+
+          <div class="settings-section-head" style="padding-top:6px;border-top:1px solid var(--border)">
+            <label class="row-inline" style="cursor:pointer;font-size:13.5px">
+              <input type="checkbox" id="lgWarpToggle" ${gp.warp ? "checked" : ""} />
+              <span>Uốn tâm (warp)</span>
+            </label>
+            <div class="row-inline" style="gap:8px">
+              <button type="button" class="btn btn-sm" id="lgRandomBtn">Ngẫu nhiên</button>
+              <button type="button" class="btn btn-sm" id="lgResetBtn">Mặc định</button>
+            </div>
+          </div>
+        </div>
+      </div>
+    `;
+
+    modalGlassPreview = createCrystalMockupPreview(body.querySelector("#settingsGlassMockupHost"));
+
+    body.querySelector("#lgEnableToggle")?.addEventListener("change", (e) => {
+      const next = setGlassEnabled(Boolean(e.target.checked));
+      updateSettings({ glassParams: next });
+      if (e.target.checked) refreshAllGlass();
+    });
+    body.querySelectorAll("[data-glass-preset]").forEach((btn) => {
+      btn.addEventListener("click", () => {
+        const preset = GLASS_PRESETS[btn.dataset.glassPreset];
+        if (!preset) return;
+        const next = updateGlassParams({ ...preset.params });
+        updateSettings({ glassParams: next });
+        openSettingsModal("glass");
+      });
+    });
+    body.querySelectorAll("[data-lg-key]").forEach((el) => {
+      el.addEventListener("input", () => {
+        const key = el.dataset.lgKey;
+        const digits = Number(el.dataset.lgDigits);
+        const val = Number(el.value);
+        body.querySelector(`#lgVal_${key}`).textContent = val.toFixed(digits);
+        const next = updateGlassParams({ [key]: val, preset: "custom" });
+        updateSettings({ glassParams: next });
+        body.querySelectorAll("[data-glass-preset]").forEach((b) => b.classList.remove("is-on"));
+      });
+    });
+    body.querySelector("#lgWarpToggle")?.addEventListener("change", (e) => {
+      const next = updateGlassParams({ warp: Boolean(e.target.checked), preset: "custom" });
+      updateSettings({ glassParams: next });
+    });
+    body.querySelector("#lgRandomBtn")?.addEventListener("click", () => {
+      const next = randomizeGlassParams();
+      updateSettings({ glassParams: next });
+      openSettingsModal("glass");
+    });
+    body.querySelector("#lgResetBtn")?.addEventListener("click", () => {
+      const next = updateGlassParams({ ...DEFAULT_GLASS_PARAMS });
+      updateSettings({ glassParams: next });
+      openSettingsModal("glass");
+    });
+  } else if (activeTab === "appearance") {
+    const currentTheme = document.documentElement.dataset.theme || "fjord";
+    const cfg = getShaderGradientConfig();
+    const resolved = resolveThemeGradientConfig(currentTheme, cfg);
+    const lp = getLiquidLogoParams();
+
+    body.innerHTML = `
+      <div style="display:flex;flex-direction:column;gap:14px">
+        <div class="settings-section-card">
+          <div class="settings-section-head">
+            <strong>Phong cách nền</strong>
+          </div>
+          <div class="settings-theme-grid">
+            ${THEMES.map(
+              (t) => `
+              <button type="button" class="theme-swatch-btn ${t.id === currentTheme ? "is-active" : ""}" data-settings-theme="${t.id}">
+                <span class="swatch-preview" style="background:${t.swatch};background-size:10px 10px"></span>
+                <span>${escapeHtml(t.name)}</span>
+              </button>`
+            ).join("")}
+          </div>
+        </div>
+
+        <div class="settings-split-fx">
+          <div class="settings-section-card">
+            <div class="settings-section-head">
+              <strong>Shader Gradient</strong>
+              <label class="row-inline" style="cursor:pointer;font-size:12.5px">
+                <input type="checkbox" id="shader3dToggle" ${s.enableShader3d !== false ? "checked" : ""} />
+                <span>Bật</span>
+              </label>
+            </div>
+            <div class="row-inline" style="gap:6px">
+              ${Object.values(SHADER_GRADIENT_PRESETS)
+                .map(
+                  (p) => `<button type="button" class="srs-mix-chip ${cfg.preset === p.id ? "is-on" : ""}" data-sg-preset="${p.id}">${escapeHtml(p.label)}</button>`
+                )
+                .join("")}
+            </div>
+            <div class="row-inline" style="gap:6px">
+              ${[
+                { id: "waterPlane", label: "Sóng nước" },
+                { id: "plane", label: "Lụa phẳng" },
+                { id: "sphere", label: "Quả cầu" },
+              ]
+                .map(
+                  (t) => `<button type="button" class="srs-mix-chip ${resolved.type === t.id ? "is-on" : ""}" data-sg-type="${t.id}">${t.label}</button>`
+                )
+                .join("")}
+            </div>
+            <div class="color-swatch-row">
+              <label class="color-picker-chip"><input type="color" id="sgColor1" value="${escapeHtml(resolved.color1)}" /><span>Màu 1</span></label>
+              <label class="color-picker-chip"><input type="color" id="sgColor2" value="${escapeHtml(resolved.color2)}" /><span>Màu 2</span></label>
+              <label class="color-picker-chip"><input type="color" id="sgColor3" value="${escapeHtml(resolved.color3)}" /><span>Màu 3</span></label>
+            </div>
+            <div class="fx-slider-list">
+              <label class="fx-slider-row"><span class="fx-slider-head"><span>Tốc độ</span><strong id="sgSpeedVal">${resolved.uSpeed.toFixed(2)}</strong></span><input id="sgSpeedRange" type="range" min="0.05" max="1" step="0.05" value="${resolved.uSpeed}" /></label>
+              <label class="fx-slider-row"><span class="fx-slider-head"><span>Độ uốn</span><strong id="sgStrVal">${resolved.uStrength.toFixed(1)}</strong></span><input id="sgStrRange" type="range" min="0.4" max="5" step="0.2" value="${resolved.uStrength}" /></label>
+            </div>
+            <button type="button" class="btn btn-sm" id="sgResetBtn" style="align-self:flex-start">Mặc định theo nền</button>
+          </div>
+
+          <div class="settings-section-card">
+            <div class="settings-section-head">
+              <strong>Logo lỏng (WebGL2)</strong>
+              <button type="button" class="btn btn-sm" id="llResetBtn">Mặc định</button>
+            </div>
+            <div class="studio-logo-stage" style="min-height:142px;padding:12px">
+              <canvas id="settingsLogoCanvas" class="studio-logo-canvas" width="220" height="220" style="width:118px;height:118px"></canvas>
+            </div>
+            <div class="fx-slider-grid" style="gap:8px 12px">
+              ${Object.entries(LIQUID_LOGO_PARAM_SPECS)
+                .map(
+                  ([k, spec]) => `
+                <label class="fx-slider-row">
+                  <span class="fx-slider-head"><span>${escapeHtml(spec.label)}</span><strong id="llVal_${k}">${Number(lp[k]).toFixed(spec.step < 0.01 ? 3 : 2)}</strong></span>
+                  <input type="range" data-ll-param="${k}" min="${spec.min}" max="${spec.max}" step="${spec.step}" value="${lp[k]}" />
+                </label>`
+                )
+                .join("")}
+            </div>
+          </div>
+        </div>
+      </div>
+    `;
+
+    body.querySelectorAll("[data-settings-theme]").forEach((btn) => {
+      btn.addEventListener("click", (e) => {
+        const id = btn.dataset.settingsTheme;
+        const rect = btn.getBoundingClientRect();
+        const ox = e.clientX || rect.left + rect.width / 2;
+        const oy = e.clientY || rect.top + rect.height / 2;
+        runThemeIrisTransition(ox, oy, () => {
+          applyTheme(id);
+          updateSettings({ theme: id });
+          refreshAllGlass();
+          body.querySelectorAll("[data-settings-theme]").forEach((b) =>
+            b.classList.toggle("is-active", b.dataset.settingsTheme === id)
+          );
+        });
+        triggerBurst(ox, oy, { preset: "flip", ring: false, count: 16 });
+        triggerShaderPulse(ox, oy, 1.1);
+      });
+    });
+
+    body.querySelector("#shader3dToggle")?.addEventListener("change", (e) => {
+      const checked = Boolean(e.target.checked);
+      setShaderGradientEnabled(checked);
+      updateSettings({ enableShader3d: checked });
+      showToast(checked ? "Đã bật Shader 3D." : "Đã tắt Shader 3D.", "info");
+    });
+    body.querySelectorAll("[data-sg-preset]").forEach((btn) => {
+      btn.addEventListener("click", () => {
+        const presetId = btn.dataset.sgPreset;
+        const p = SHADER_GRADIENT_PRESETS[presetId];
+        const next = updateShaderGradientConfig({
+          preset: presetId,
+          type: p?.type || "waterPlane",
+          color1: "",
+          color2: "",
+          color3: "",
+        });
+        updateSettings({ shaderGradient: next });
+        openSettingsModal("appearance");
+      });
+    });
+    body.querySelectorAll("[data-sg-type]").forEach((btn) => {
+      btn.addEventListener("click", () => {
+        const next = updateShaderGradientConfig({ type: btn.dataset.sgType });
+        updateSettings({ shaderGradient: next });
+        openSettingsModal("appearance");
+      });
+    });
+    ["sgColor1", "sgColor2", "sgColor3"].forEach((id, idx) => {
+      body.querySelector(`#${id}`)?.addEventListener("input", (e) => {
+        const next = updateShaderGradientConfig({ [`color${idx + 1}`]: e.target.value });
+        updateSettings({ shaderGradient: next });
+      });
+    });
+    body.querySelector("#sgSpeedRange")?.addEventListener("input", (e) => {
+      const val = Number(e.target.value);
+      body.querySelector("#sgSpeedVal").textContent = val.toFixed(2);
+      updateSettings({ shaderGradient: updateShaderGradientConfig({ uSpeed: val }) });
+    });
+    body.querySelector("#sgStrRange")?.addEventListener("input", (e) => {
+      const val = Number(e.target.value);
+      body.querySelector("#sgStrVal").textContent = val.toFixed(1);
+      updateSettings({ shaderGradient: updateShaderGradientConfig({ uStrength: val }) });
+    });
+    body.querySelector("#sgResetBtn")?.addEventListener("click", () => {
+      updateSettings({ shaderGradient: updateShaderGradientConfig({ ...DEFAULT_SHADER_GRADIENT_CONFIG }) });
+      openSettingsModal("appearance");
+    });
+
+    const logoCanvas = body.querySelector("#settingsLogoCanvas");
+    mountLiquidLogoCanvas(logoCanvas, { resolution: 256, params: lp }).then((ctrl) => {
+      if (mySid === modalSessionId && document.getElementById("settingsLogoCanvas") === logoCanvas) {
+        modalLogoCtrl = ctrl;
+      } else {
+        ctrl?.destroy();
+      }
+    });
+    body.querySelectorAll("[data-ll-param]").forEach((el) => {
+      el.addEventListener("input", () => {
+        const k = el.dataset.llParam;
+        const spec = LIQUID_LOGO_PARAM_SPECS[k];
+        const v = Number(el.value);
+        body.querySelector(`#llVal_${k}`).textContent = v.toFixed(spec.step < 0.01 ? 3 : 2);
+        updateSettings({ liquidLogo: updateLiquidLogoParams({ [k]: v }) });
+      });
+    });
+    body.querySelector("#llResetBtn")?.addEventListener("click", () => {
+      updateSettings({ liquidLogo: updateLiquidLogoParams({ ...DEFAULT_LIQUID_LOGO_PARAMS }) });
+      openSettingsModal("appearance");
+    });
+  } else if (activeTab === "studio3d") {
+    body.innerHTML = `
+      <div style="display:flex;flex-direction:column;gap:12px">
+        <div id="r3fCanvasMount" class="r3f-canvas-mount studio-modal-mount" aria-label="Khung xoay sản phẩm 3D 360 độ"></div>
+        <div class="studio-toolbar">
+          <div class="row-inline" style="gap:6px">
+            <button type="button" class="srs-mix-chip ${studioState.model === "card" ? "is-on" : ""}" data-studio-model="card">Thẻ LV</button>
+            <button type="button" class="srs-mix-chip ${studioState.model === "trophy" ? "is-on" : ""}" data-studio-model="trophy">Cúp FSRS</button>
+            <button type="button" class="srs-mix-chip ${studioState.model === "prism" ? "is-on" : ""}" data-studio-model="prism">Lăng kính</button>
+          </div>
+          <div class="row-inline" style="gap:6px">
+            <button type="button" class="srs-mix-chip ${studioState.lighting === "studio" ? "is-on" : ""}" data-studio-light="studio">Studio</button>
+            <button type="button" class="srs-mix-chip ${studioState.lighting === "sunset" ? "is-on" : ""}" data-studio-light="sunset">Hoàng hôn</button>
+            <button type="button" class="srs-mix-chip ${studioState.lighting === "cyber" ? "is-on" : ""}" data-studio-light="cyber">Cực quang</button>
+            <button type="button" class="srs-mix-chip ${studioState.autoRotate ? "is-on" : ""}" id="studioAutoRotateBtn" aria-pressed="${String(studioState.autoRotate)}">Xoay 360°</button>
+          </div>
+        </div>
+        <div class="compat-note-box">
+          React 18 ↔ @react-three/fiber@^8 • drei@^9 &nbsp;|&nbsp;
+          React 19 ↔ @react-three/fiber@^9 • drei@^10 &nbsp;|&nbsp;
+          Đang chạy: React ${R3F_COMPAT_MATRIX.active.react} / R3F ${R3F_COMPAT_MATRIX.active.r3f} / Three ${R3F_COMPAT_MATRIX.active.three}
+        </div>
+      </div>
+    `;
+
+    const mount = body.querySelector("#r3fCanvasMount");
+    mountR3FStudio(mount, studioState).then((ctrl) => {
+      if (mySid === modalSessionId && document.getElementById("r3fCanvasMount") === mount) {
+        modalR3F = ctrl;
+      } else {
+        ctrl?.unmount();
+      }
+    });
+
+    body.querySelectorAll("[data-studio-model]").forEach((btn) => {
+      btn.addEventListener("click", () => {
+        studioState.model = btn.dataset.studioModel;
+        body.querySelectorAll("[data-studio-model]").forEach((b) =>
+          b.classList.toggle("is-on", b.dataset.studioModel === studioState.model)
+        );
+        modalR3F?.update({ model: studioState.model });
+      });
+    });
+    body.querySelectorAll("[data-studio-light]").forEach((btn) => {
+      btn.addEventListener("click", () => {
+        studioState.lighting = btn.dataset.studioLight;
+        body.querySelectorAll("[data-studio-light]").forEach((b) =>
+          b.classList.toggle("is-on", b.dataset.studioLight === studioState.lighting)
+        );
+        modalR3F?.update({ lighting: studioState.lighting });
+      });
+    });
+    body.querySelector("#studioAutoRotateBtn")?.addEventListener("click", (e) => {
+      studioState.autoRotate = !studioState.autoRotate;
+      e.currentTarget.classList.toggle("is-on", studioState.autoRotate);
+      e.currentTarget.setAttribute("aria-pressed", String(studioState.autoRotate));
+      modalR3F?.update({ autoRotate: studioState.autoRotate });
+    });
+  } else if (activeTab === "shortcuts") {
     const volPct = Math.round((typeof s.audioVolume === "number" ? s.audioVolume : 0.9) * 100);
     const autoOn = s.autoPlayAudio !== false;
     body.innerHTML = `
       <div class="field-grid" style="margin-bottom:14px">
         <div class="field">
-          <label for="accentSelect">Giọng phát âm ưu tiên</label>
+          <label for="accentSelect">Giọng đọc</label>
           <select id="accentSelect" class="select">
-            <option value="us" ${s.audioAccent === "us" ? "selected" : ""}>Anh–Mỹ (Oxford US)</option>
-            <option value="uk" ${s.audioAccent === "uk" ? "selected" : ""}>Anh–Anh (Oxford UK)</option>
+            <option value="us" ${s.audioAccent === "us" ? "selected" : ""}>Anh–Mỹ (US)</option>
+            <option value="uk" ${s.audioAccent === "uk" ? "selected" : ""}>Anh–Anh (UK)</option>
           </select>
         </div>
         <div class="field">
-          <label for="dailyNewInput">Giới hạn từ mới mỗi ngày (sau lượt đầu)</label>
+          <label for="dailyNewInput">Từ mới/ngày</label>
           <input id="dailyNewInput" class="input" type="number" min="5" max="200" value="${s.dailyNewLimit || 30}" />
         </div>
       </div>
 
       <div class="info-box" style="display:flex;flex-direction:column;gap:12px;margin-bottom:16px">
         <div class="field">
-          <label for="audioVolumeRange">Âm lượng giọng đọc: <strong id="audioVolumeLabel">${volPct}%</strong></label>
+          <label for="audioVolumeRange">Âm lượng: <strong id="audioVolumeLabel">${volPct}%</strong></label>
           <div class="settings-volume-row">
             <span id="settingsVolIcon">${icon(volumeIconName(volPct / 100), 16)}</span>
             <input id="audioVolumeRange" type="range" min="0" max="100" step="5" value="${volPct}" />
@@ -2696,13 +3205,13 @@ function openSettingsModal(activeTab = "shortcuts") {
 
         <label class="row-inline" style="cursor:pointer;font-size:14px">
           <input type="checkbox" id="autoPlayAudioToggle" ${autoOn ? "checked" : ""} />
-          <span><strong>Tự động đọc từ khi sang từ mới</strong> <span style="color:var(--muted);font-size:12.5px">(áp dụng cho Flashcard, Trắc nghiệm Anh→Việt và Luyện nói)</span></span>
+          <span><strong>Tự đọc từ mới</strong></span>
         </label>
       </div>
 
       <div class="row-inline" style="justify-content:space-between;margin-bottom:10px">
-        <strong style="font-size:14px">Gán phím tắt tùy thích (an toàn với Unikey/EVKey)</strong>
-        <button type="button" class="btn btn-sm" id="resetKbBtn">Khôi phục mặc định</button>
+        <strong style="font-size:14px">Phím tắt</strong>
+        <button type="button" class="btn btn-sm" id="resetKbBtn">Mặc định</button>
       </div>
 
       <div class="kb-list">
@@ -2754,7 +3263,7 @@ function openSettingsModal(activeTab = "shortcuts") {
     body.querySelector("#autoPlayAudioToggle")?.addEventListener("change", (e) => {
       const checked = Boolean(e.target.checked);
       updateSettings({ autoPlayAudio: checked });
-      showToast(checked ? "Đã bật tự động đọc từ khi sang từ mới." : "Đã tắt tự động đọc từ khi sang từ mới.", "info");
+      showToast(checked ? "Đã bật tự đọc." : "Đã tắt tự đọc.", "info");
     });
     body.querySelector("#resetKbBtn").addEventListener("click", () => {
       updateSettings({ keybindings: { ...DEFAULT_KEYBINDINGS } });
@@ -2768,72 +3277,95 @@ function openSettingsModal(activeTab = "shortcuts") {
         openSettingsModal("shortcuts");
       });
     });
-  } else {
+  } else if (activeTab === "fsrs") {
     const optDate = s.fsrsOptimizedAt
       ? new Date(s.fsrsOptimizedAt).toLocaleString("vi-VN")
-      : "Chưa chạy (đang dùng bộ tham số chuẩn FSRS-6)";
+      : "Mặc định";
+    const enabledFmts = normalizeSrsFormats(s.srsReviewFormats);
     body.innerHTML = `
       <div style="display:flex;flex-direction:column;gap:14px">
-        <div class="info-box">
-          <strong>FSRS-6 (21 tham số)</strong> — hỗ trợ đường cong quên cá nhân hóa (<code>w20</code>), tính ôn lặp cùng ngày (<code>w17–w19</code>), giảm chấn độ khó tuyến tính chống "ease hell" và cân bằng tải thông minh.
+        <div class="info-box" style="display:flex;flex-direction:column;gap:8px">
+          <strong style="font-size:13.5px">Hình thức ôn SRS từ cũ</strong>
+          <div class="row-inline" style="gap:14px">
+            ${SRS_FORMAT_META.map(
+              (fm) => `<label class="row-inline" style="cursor:pointer;font-size:13.5px;gap:6px">
+                <input type="checkbox" data-settings-srs-fmt="${fm.id}" ${enabledFmts.includes(fm.id) ? "checked" : ""} />
+                <span>${fm.label}</span>
+              </label>`
+            ).join("")}
+          </div>
         </div>
 
         <div class="field-grid">
           <div class="field">
-            <label for="retentionRange">Tỉ lệ nhớ mục tiêu: <strong id="retentionVal">${retPct}%</strong></label>
+            <label for="retentionRange">Tỉ lệ nhớ: <strong id="retentionVal">${retPct}%</strong></label>
             <input id="retentionRange" type="range" min="80" max="95" step="1" value="${retPct}" />
           </div>
           <div class="field">
-            <label for="maxIntervalSelect">Khoảng cách ôn tối đa</label>
+            <label for="maxIntervalSelect">Ôn tối đa</label>
             <select id="maxIntervalSelect" class="select">
-              <option value="365" ${Number(s.maxInterval) === 365 ? "selected" : ""}>1 năm (365 ngày)</option>
-              <option value="1825" ${Number(s.maxInterval) === 1825 ? "selected" : ""}>5 năm (1825 ngày)</option>
-              <option value="36500" ${!s.maxInterval || Number(s.maxInterval) >= 36500 ? "selected" : ""}>100 năm (Anki mặc định)</option>
+              <option value="365" ${Number(s.maxInterval) === 365 ? "selected" : ""}>1 năm</option>
+              <option value="1825" ${Number(s.maxInterval) === 1825 ? "selected" : ""}>5 năm</option>
+              <option value="36500" ${!s.maxInterval || Number(s.maxInterval) >= 36500 ? "selected" : ""}>100 năm</option>
             </select>
           </div>
           <div class="field">
-            <label for="learnStepsInput">Bước học (phút, ngăn bởi dấu phẩy)</label>
+            <label for="learnStepsInput">Bước học (phút)</label>
             <input id="learnStepsInput" class="input" value="${escapeHtml((s.learningSteps || [1, 10]).join(", "))}" placeholder="1, 10" />
           </div>
           <div class="field">
-            <label for="relearnStepsInput">Bước học lại khi quên (phút)</label>
+            <label for="relearnStepsInput">Bước học lại (phút)</label>
             <input id="relearnStepsInput" class="input" value="${escapeHtml((s.relearningSteps || [10]).join(", "))}" placeholder="10" />
           </div>
         </div>
 
         <label class="row-inline" style="cursor:pointer;font-size:14px">
           <input type="checkbox" id="fuzzToggle" ${s.enableFuzz !== false ? "checked" : ""} />
-          <span><strong>Fuzzing &amp; Cân bằng tải thông minh</strong> — tự dàn đều thẻ sang các ngày ít lịch ôn trong biên độ Anki</span>
+          <span><strong>Cân bằng tải Fuzzing</strong></span>
         </label>
 
         <div class="info-box" style="display:flex;flex-direction:column;gap:8px">
           <div class="row-inline" style="justify-content:space-between">
-            <strong>Tối ưu hóa tham số cá nhân (FSRS-6 Optimizer)</strong>
-            <span class="source-badge">Dữ liệu hiện có: ${sampleCount}/30 mẫu</span>
+            <strong>FSRS-6 Optimizer</strong>
+            <span class="source-badge">${sampleCount}/30 mẫu</span>
           </div>
           <div style="font-size:12.5px;color:var(--muted)">
-            Lần tối ưu gần nhất: ${escapeHtml(optDate)}
+            Cập nhật: ${escapeHtml(optDate)}
             ${evalNow ? ` • Log-Loss: <strong>${evalNow.logLoss.toFixed(4)}</strong> • RMSE: <strong>${(evalNow.rmse * 100).toFixed(2)}%</strong>` : ""}
           </div>
           <div class="row-inline">
             <button type="button" class="btn btn-primary btn-sm" id="runOptimizerBtn">
-              ${icon("cpu", 14)} Tối ưu tham số từ lịch sử học
+              ${icon("cpu", 14)} Tối ưu tham số
             </button>
             <button type="button" class="btn btn-sm" id="resetFsrsWeightsBtn">
-              ${icon("refresh", 14)} Khôi phục chuẩn FSRS-6
+              ${icon("refresh", 14)} Mặc định
             </button>
           </div>
         </div>
 
         <div class="field">
-          <label for="weightsInput">21 tham số FSRS-6 hiện tại (có thể dán trực tiếp từ Anki FSRS-6)</label>
+          <label for="weightsInput">21 tham số FSRS-6</label>
           <textarea id="weightsInput" class="textarea" style="min-height:72px">${weights.join(", ")}</textarea>
           <div class="row-inline" style="justify-content:flex-end;margin-top:6px">
-            <button type="button" class="btn btn-sm" id="saveWeightsBtn">Lưu 21 tham số thủ công</button>
+            <button type="button" class="btn btn-sm" id="saveWeightsBtn">Lưu tham số</button>
           </div>
         </div>
       </div>
     `;
+
+    body.querySelectorAll("[data-settings-srs-fmt]").forEach((cb) => {
+      cb.addEventListener("change", () => {
+        const picked = [...body.querySelectorAll("[data-settings-srs-fmt]")]
+          .filter((el) => el.checked)
+          .map((el) => el.dataset.settingsSrsFmt);
+        if (!picked.length) {
+          cb.checked = true;
+          showToast("Cần bật ít nhất 1 hình thức ôn.", "info");
+          return;
+        }
+        updateSettings({ srsReviewFormats: normalizeSrsFormats(picked) });
+      });
+    });
 
     body.querySelector("#retentionRange").addEventListener("input", (e) => {
       const val = Number(e.target.value);
@@ -2903,154 +3435,150 @@ function openSettingsModal(activeTab = "shortcuts") {
       showToast("Đã lưu 21 tham số FSRS-6!", "success");
       openSettingsModal("fsrs");
     });
+  } else {
+    const cfg = loadSyncConfig();
+    const sub = settingsSyncSubtab || "server";
+    body.innerHTML = `
+      <div class="tabs" style="margin-bottom:14px">
+        <button type="button" class="tab-btn ${sub === "server" ? "is-active" : ""}" data-sync-sub="server">Server</button>
+        <button type="button" class="tab-btn ${sub === "gist" ? "is-active" : ""}" data-sync-sub="gist">GitHub Gist</button>
+        <button type="button" class="tab-btn ${sub === "backup" ? "is-active" : ""}" data-sync-sub="backup">Sao lưu</button>
+      </div>
+      <div id="syncTabBody"></div>
+    `;
+    body.querySelectorAll("[data-sync-sub]").forEach((btn) => {
+      btn.addEventListener("click", () => openSettingsModal("sync", { syncSubtab: btn.dataset.syncSub }));
+    });
+
+    const subBody = body.querySelector("#syncTabBody");
+    if (sub === "server") {
+      subBody.innerHTML = `
+        <div style="display:flex;flex-direction:column;gap:12px">
+          <div id="syncLanInfo"></div>
+          ${
+            cfg.token
+              ? `<div class="info-box">Tài khoản: <strong>@${escapeHtml(cfg.username)}</strong></div>
+                 <div class="row-inline">
+                   <button type="button" class="btn btn-primary" id="syncNowBtn">Đồng bộ ngay</button>
+                   <button type="button" class="btn btn-danger" id="logoutBtn">Đăng xuất</button>
+                 </div>`
+              : `<form id="syncAuthForm" style="display:flex;flex-direction:column;gap:10px">
+                   <div class="field"><label>Tài khoản</label><input id="syncUsername" class="input" required placeholder="minh_english" /></div>
+                   <div class="field"><label>Mã PIN (≥ 4 ký tự)</label><input id="syncPin" class="input" type="password" required minlength="4" placeholder="••••" /></div>
+                   <div class="row-inline">
+                     <button type="submit" class="btn btn-primary" data-auth-mode="register">Đăng ký</button>
+                     <button type="button" class="btn" id="syncLoginBtn">Đăng nhập</button>
+                   </div>
+                 </form>`
+          }
+        </div>
+      `;
+      fetchServerHealth().then((health) => {
+        if (mySid !== modalSessionId) return;
+        const lanEl = document.getElementById("syncLanInfo");
+        if (lanEl && health?.lanUrls?.length) {
+          lanEl.innerHTML = `<div class="info-box">LAN: <strong>${health.lanUrls.map(escapeHtml).join(", ")}</strong></div>`;
+        }
+      });
+      subBody.querySelector("#syncNowBtn")?.addEventListener("click", async () => {
+        const r = await syncNow();
+        showToast(r.ok ? "Đã đồng bộ dữ liệu!" : r.error || "Không thể đồng bộ", r.ok ? "success" : "error");
+        renderDashboard();
+      });
+      subBody.querySelector("#logoutBtn")?.addEventListener("click", () => {
+        logoutAccount();
+        openSettingsModal("sync", { syncSubtab: "server" });
+      });
+      subBody.querySelector("#syncAuthForm")?.addEventListener("submit", async (e) => {
+        e.preventDefault();
+        try {
+          await registerAccount(
+            document.getElementById("syncUsername").value,
+            document.getElementById("syncPin").value
+          );
+          showToast("Đã tạo tài khoản đồng bộ!", "success");
+          openSettingsModal("sync", { syncSubtab: "server" });
+          renderDashboard();
+        } catch (err) {
+          showToast(err.message, "error");
+        }
+      });
+      subBody.querySelector("#syncLoginBtn")?.addEventListener("click", async () => {
+        try {
+          await loginAccount(
+            document.getElementById("syncUsername").value,
+            document.getElementById("syncPin").value
+          );
+          showToast("Đăng nhập & đồng bộ thành công!", "success");
+          openSettingsModal("sync", { syncSubtab: "server" });
+          renderDashboard();
+        } catch (err) {
+          showToast(err.message, "error");
+        }
+      });
+    } else if (sub === "gist") {
+      subBody.innerHTML = `
+        <form id="gistForm" style="display:flex;flex-direction:column;gap:12px">
+          <div class="field"><label>GitHub Token (quyền <code>gist</code>)</label><input id="gistTokenInput" class="input" type="password" value="${escapeHtml(cfg.githubToken || "")}" placeholder="ghp_..." /></div>
+          <div class="field"><label>Gist ID (tùy chọn)</label><input id="gistIdInput" class="input" value="${escapeHtml(cfg.gistId || "")}" placeholder="Tự động" /></div>
+          <div class="row-inline">
+            <button type="submit" class="btn btn-primary">Lưu &amp; Đồng bộ</button>
+            <button type="button" class="btn" id="clearGistBtn">Xóa</button>
+          </div>
+        </form>
+      `;
+      subBody.querySelector("#gistForm").addEventListener("submit", async (e) => {
+        e.preventDefault();
+        saveSyncConfig({
+          githubToken: document.getElementById("gistTokenInput").value.trim(),
+          gistId: document.getElementById("gistIdInput").value.trim(),
+        });
+        const r = await syncNow();
+        showToast(r.ok ? "Đã đồng bộ GitHub Gist!" : r.error || "Lỗi đồng bộ", r.ok ? "success" : "error");
+        renderDashboard();
+      });
+      subBody.querySelector("#clearGistBtn").addEventListener("click", () => {
+        saveSyncConfig({ githubToken: "", gistId: "" });
+        openSettingsModal("sync", { syncSubtab: "gist" });
+      });
+    } else {
+      subBody.innerHTML = `
+        <div style="display:flex;flex-direction:column;gap:14px">
+          <div class="info-box">Xuất / nhập toàn bộ dữ liệu (.json).</div>
+          <div class="row-inline">
+            <button type="button" class="btn btn-primary" id="exportJsonBtn">Xuất file</button>
+            <label class="btn" style="cursor:pointer">Nhập file<input id="importJsonInput" type="file" accept=".json" hidden /></label>
+          </div>
+        </div>
+      `;
+      subBody.querySelector("#exportJsonBtn").addEventListener("click", () => {
+        const blob = exportBackupBlob();
+        const a = document.createElement("a");
+        a.href = URL.createObjectURL(blob);
+        a.download = `lexivault-backup-${new Date().toISOString().slice(0, 10)}.lexivault.json`;
+        a.click();
+        URL.revokeObjectURL(a.href);
+      });
+      subBody.querySelector("#importJsonInput").addEventListener("change", async (e) => {
+        const file = e.target.files?.[0];
+        if (!file) return;
+        try {
+          const parsed = JSON.parse(await file.text());
+          await replaceWithSnapshot(parsed);
+          applyTheme(getSettings().theme);
+          renderDashboard();
+          showToast("Đã khôi phục dữ liệu từ file sao lưu!", "success");
+          closeModal();
+        } catch (err) {
+          showToast(err.message || "File sao lưu không hợp lệ.", "error");
+        }
+      });
+    }
   }
 }
 
-async function openSyncModal(activeTab = "server") {
-  const cfg = loadSyncConfig();
-  const health = await fetchServerHealth();
-  const lanList = health?.lanUrls?.length
-    ? `<div class="info-box">Mở trên điện thoại cùng Wi-Fi để tiếp tục học: <strong>${health.lanUrls.map(escapeHtml).join(", ")}</strong></div>`
-    : "";
-
-  openModal(`
-    <div class="modal-head">
-      <h2>Đồng bộ đa thiết bị &amp; Sao lưu</h2>
-      <button type="button" class="btn btn-sm" id="closeModalBtn">Đóng</button>
-    </div>
-
-    <div class="tabs">
-      <button type="button" class="tab-btn ${activeTab === "server" ? "is-active" : ""}" data-sync-tab="server">Tài khoản Server</button>
-      <button type="button" class="tab-btn ${activeTab === "gist" ? "is-active" : ""}" data-sync-tab="gist">GitHub Gist</button>
-      <button type="button" class="tab-btn ${activeTab === "backup" ? "is-active" : ""}" data-sync-tab="backup">File sao lưu</button>
-    </div>
-
-    <div id="syncTabBody"></div>
-  `);
-
-  document.getElementById("closeModalBtn").addEventListener("click", closeModal);
-  document.querySelectorAll("[data-sync-tab]").forEach((btn) => {
-    btn.addEventListener("click", () => openSyncModal(btn.dataset.syncTab));
-  });
-
-  const body = document.getElementById("syncTabBody");
-  if (activeTab === "server") {
-    body.innerHTML = `
-      <div style="display:flex;flex-direction:column;gap:12px">
-        ${lanList}
-        ${
-          cfg.token
-            ? `<div class="info-box">Đang đăng nhập tài khoản <strong>@${escapeHtml(cfg.username)}</strong>. Mọi thay đổi được đồng bộ tự động.</div>
-               <div class="row-inline">
-                 <button type="button" class="btn btn-primary" id="syncNowBtn">Đồng bộ ngay</button>
-                 <button type="button" class="btn btn-danger" id="logoutBtn">Đăng xuất</button>
-               </div>`
-            : `<form id="syncAuthForm" style="display:flex;flex-direction:column;gap:10px">
-                 <div class="field"><label>Tên tài khoản (3–40 ký tự a-z, 0-9, _ -)</label><input id="syncUsername" class="input" required placeholder="minh_english" /></div>
-                 <div class="field"><label>Mã PIN (tối thiểu 4 ký tự)</label><input id="syncPin" class="input" type="password" required minlength="4" placeholder="••••" /></div>
-                 <div class="row-inline">
-                   <button type="submit" class="btn btn-primary" data-auth-mode="register">Tạo tài khoản &amp; Đồng bộ</button>
-                   <button type="button" class="btn" id="syncLoginBtn">Đăng nhập tài khoản cũ</button>
-                 </div>
-               </form>`
-        }
-      </div>
-    `;
-    body.querySelector("#syncNowBtn")?.addEventListener("click", async () => {
-      const r = await syncNow();
-      showToast(r.ok ? "Đã đồng bộ dữ liệu!" : r.error || "Không thể đồng bộ", r.ok ? "success" : "error");
-      renderDashboard();
-    });
-    body.querySelector("#logoutBtn")?.addEventListener("click", () => {
-      logoutAccount();
-      openSyncModal("server");
-    });
-    body.querySelector("#syncAuthForm")?.addEventListener("submit", async (e) => {
-      e.preventDefault();
-      try {
-        await registerAccount(
-          document.getElementById("syncUsername").value,
-          document.getElementById("syncPin").value
-        );
-        showToast("Đã tạo tài khoản đồng bộ!", "success");
-        openSyncModal("server");
-        renderDashboard();
-      } catch (err) {
-        showToast(err.message, "error");
-      }
-    });
-    body.querySelector("#syncLoginBtn")?.addEventListener("click", async () => {
-      try {
-        await loginAccount(
-          document.getElementById("syncUsername").value,
-          document.getElementById("syncPin").value
-        );
-        showToast("Đăng nhập & đồng bộ thành công!", "success");
-        openSyncModal("server");
-        renderDashboard();
-      } catch (err) {
-        showToast(err.message, "error");
-      }
-    });
-  } else if (activeTab === "gist") {
-    body.innerHTML = `
-      <form id="gistForm" style="display:flex;flex-direction:column;gap:12px">
-        <div class="info-box">Đồng bộ đám mây miễn phí qua GitHub Gist riêng tư (tự tạo <code>lexivault-sync.json</code>).</div>
-        <div class="field"><label>GitHub Personal Access Token (quyền <code>gist</code>)</label><input id="gistTokenInput" class="input" type="password" value="${escapeHtml(cfg.githubToken || "")}" placeholder="ghp_..." /></div>
-        <div class="field"><label>Gist ID (tùy chọn — để trống để tự tìm/tạo)</label><input id="gistIdInput" class="input" value="${escapeHtml(cfg.gistId || "")}" placeholder="Tự động" /></div>
-        <div class="row-inline">
-          <button type="submit" class="btn btn-primary">Lưu &amp; Đồng bộ ngay</button>
-          <button type="button" class="btn" id="clearGistBtn">Xóa cấu hình Gist</button>
-        </div>
-      </form>
-    `;
-    body.querySelector("#gistForm").addEventListener("submit", async (e) => {
-      e.preventDefault();
-      saveSyncConfig({
-        githubToken: document.getElementById("gistTokenInput").value.trim(),
-        gistId: document.getElementById("gistIdInput").value.trim(),
-      });
-      const r = await syncNow();
-      showToast(r.ok ? "Đã đồng bộ GitHub Gist!" : r.error || "Lỗi đồng bộ", r.ok ? "success" : "error");
-      renderDashboard();
-    });
-    body.querySelector("#clearGistBtn").addEventListener("click", () => {
-      saveSyncConfig({ githubToken: "", gistId: "" });
-      openSyncModal("gist");
-    });
-  } else {
-    body.innerHTML = `
-      <div style="display:flex;flex-direction:column;gap:14px">
-        <div class="info-box">Xuất toàn bộ bộ từ, tiến độ FSRS, lịch sử ôn và phím tắt thành file <code>.lexivault.json</code> để lưu trữ lâu dài.</div>
-        <div class="row-inline">
-          <button type="button" class="btn btn-primary" id="exportJsonBtn">Xuất file sao lưu</button>
-          <label class="btn" style="cursor:pointer">Nhập file sao lưu<input id="importJsonInput" type="file" accept=".json" hidden /></label>
-        </div>
-      </div>
-    `;
-    body.querySelector("#exportJsonBtn").addEventListener("click", () => {
-      const blob = exportBackupBlob();
-      const a = document.createElement("a");
-      a.href = URL.createObjectURL(blob);
-      a.download = `lexivault-backup-${new Date().toISOString().slice(0, 10)}.lexivault.json`;
-      a.click();
-      URL.revokeObjectURL(a.href);
-    });
-    body.querySelector("#importJsonInput").addEventListener("change", async (e) => {
-      const file = e.target.files?.[0];
-      if (!file) return;
-      try {
-        const parsed = JSON.parse(await file.text());
-        await replaceWithSnapshot(parsed);
-        applyTheme(getSettings().theme);
-        renderDashboard();
-        showToast("Đã khôi phục dữ liệu từ file sao lưu!", "success");
-        closeModal();
-      } catch (err) {
-        showToast(err.message || "File sao lưu không hợp lệ.", "error");
-      }
-    });
-  }
+function openSyncModal(activeTab = "server") {
+  openSettingsModal("sync", { syncSubtab: activeTab });
 }
 
 /* ==================== GLOBAL KEYBOARD HANDLER ==================== */
@@ -3059,7 +3587,7 @@ function handleGlobalKeydown(e) {
     e.preventDefault();
     if (e.code === "Escape") {
       captureBindingAction = null;
-      openSettingsModal();
+      openSettingsModal("shortcuts");
       return;
     }
     const { bindings, swappedWith } = rebindAction(
@@ -3075,7 +3603,7 @@ function handleGlobalKeydown(e) {
       : "";
     showToast(`Đã gán ${formatKeyCode(e.code)} cho "${label}"${swapMsg}.`, "success");
     captureBindingAction = null;
-    openSettingsModal();
+    openSettingsModal("shortcuts");
     return;
   }
 
@@ -3190,7 +3718,19 @@ function handleGlobalKeydown(e) {
       else if (e.code === "Digit4") { e.preventDefault(); selectQuizOption(3); }
     } else if (e.code === "Enter" || e.code === "Space") {
       e.preventDefault();
-      advanceQuizCard();
+      rateCurrentCard(studySession.suggestedRating);
+    } else if (e.code === kb.rateAgain) {
+      e.preventDefault();
+      rateCurrentCard(RATING.AGAIN);
+    } else if (e.code === kb.rateHard) {
+      e.preventDefault();
+      rateCurrentCard(RATING.HARD);
+    } else if (e.code === kb.rateGood) {
+      e.preventDefault();
+      rateCurrentCard(RATING.GOOD);
+    } else if (e.code === kb.rateEasy) {
+      e.preventDefault();
+      rateCurrentCard(RATING.EASY);
     }
   }
 }
@@ -3213,14 +3753,19 @@ async function bootstrap() {
   setAudioVolume(initVol);
   if (initVol > 0) lastNonZeroVolume = initVol;
   initAmbient3DScene();
+  if (getSettings().glassParams) updateGlassParams(getSettings().glassParams);
+  initShader3D({ enabled: false });
+  initShaderGradient({
+    enabled: getSettings().enableShader3d !== false,
+    config: getSettings().shaderGradient,
+  });
+  initBrandLiquidLogo(getSettings().liquidLogo);
   initInteractive3DTilt();
   renderDashboard();
   requestAnimationFrame(() => {
     updateNavIndicator();
     applyLiquidGlass(document.querySelector(".main-nav"), "nav");
-    applyLiquidGlass(document.getElementById("navIndicator"), "lens");
     document.getElementById("openSyncBtn")?.classList.add("lg-surface");
-    document.getElementById("themeToggleBtn")?.classList.add("lg-surface");
     document.getElementById("openSettingsBtn")?.classList.add("lg-surface");
   });
   let navResizeTimer = null;
@@ -3245,28 +3790,8 @@ async function bootstrap() {
   });
   document.getElementById("newDeckBtn").addEventListener("click", openCreateDeckModal);
   document.getElementById("quickImportBtn").addEventListener("click", () => switchView("import"));
-  document.getElementById("openSettingsBtn").addEventListener("click", () => openSettingsModal("shortcuts"));
-  document.getElementById("openSyncBtn").addEventListener("click", () => openSyncModal("server"));
-
-  const themeBtn = document.getElementById("themeToggleBtn");
-  const themePop = document.getElementById("themePopover");
-  themeBtn.addEventListener("click", (e) => {
-    e.stopPropagation();
-    const open = themePop.hidden;
-    themeBtn.setAttribute("aria-expanded", String(open));
-    if (open) {
-      animatePopoverOpen(themePop);
-      requestAnimationFrame(() => applyLiquidGlass(themePop, "popover"));
-    } else {
-      animatePopoverClose(themePop).then(() => destroyGlass(themePop));
-    }
-  });
-  document.addEventListener("click", (e) => {
-    if (!themePop.hidden && !themePop.contains(e.target) && e.target !== themeBtn) {
-      themeBtn.setAttribute("aria-expanded", "false");
-      animatePopoverClose(themePop).then(() => destroyGlass(themePop));
-    }
-  });
+  document.getElementById("openSettingsBtn").addEventListener("click", () => openSettingsModal("glass"));
+  document.getElementById("openSyncBtn").addEventListener("click", () => openSettingsModal("sync"));
 
   document.getElementById("modalBackdrop").addEventListener("click", (e) => {
     if (e.target.id === "modalBackdrop") closeModal();
@@ -3355,6 +3880,10 @@ async function bootstrap() {
       }
       document.getElementById("arcadeMenu").hidden = true;
       document.getElementById("arcadeStage").hidden = false;
+      setShader3DPaused(true);
+      setShaderGradientPaused(true);
+      setLiquidLogoPaused(true);
+      window.Container?.setLiveSyncPaused?.(true);
       arcade.startGame(btn.dataset.game, cards, getSettings().audioAccent || "us");
     });
   });
@@ -3466,6 +3995,10 @@ async function bootstrap() {
       idleCanvasFrames,
       idleCanvasSleeping: canvasAfterIdle.isSleeping,
       activeSvgFilters: document.querySelectorAll('svg defs filter[id^="lg-filter-"]').length,
+      glassContainers: getActiveGlassCount(),
+      shaderGradient: getShaderGradientStats(),
+      liquidLogo: getLiquidLogoStats(),
+      shader: getShaderStats(),
       samples: deltas.length,
       avgFrameMs: Number(avg.toFixed(2)),
       p95FrameMs: Number(p95.toFixed(2)),

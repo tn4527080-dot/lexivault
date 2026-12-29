@@ -12,6 +12,8 @@ import {
   MS_PER_DAY,
   nextDifficulty,
   nextLocalMidnight,
+  normalizeSrsFormats,
+  pickSrsCardFormat,
   RATING,
   retrievability,
   scheduleCard,
@@ -26,10 +28,19 @@ import { computeAnalytics } from "./stats.js";
 import { runWithRetry } from "./sync.js";
 import { getAudioVolume, setAudioVolume } from "./audio.js";
 import { getCanvasFrameStats, triggerBurst } from "./scene3d.js";
-import { isLiquidGlassAvailable } from "./glass.js";
+import {
+  getGlassParams,
+  GLASS_PRESETS,
+  isLiquidGlassAvailable,
+  updateGlassParams,
+} from "./glass.js";
 import { solveSpringLinear } from "./motion.js";
 import { isGameSfxEnabled, playTileClickSfx, setGameSfxEnabled } from "./game_sfx.js";
 import { ArcadeController } from "./games.js";
+import { getShaderStats, setShader3DPaused, triggerShaderPulse } from "./shader3d.js";
+import { getLiquidLogoParams, getLiquidLogoStats } from "./liquid_logo.js";
+import { resolveThemeGradientConfig, SHADER_GRADIENT_PRESETS } from "./shader_gradient.js";
+import { R3F_COMPAT_MATRIX } from "./r3f_studio.js";
 
 function assert(cond, message) {
   if (!cond) throw new Error(message);
@@ -315,6 +326,68 @@ export async function runLexiVaultSelfTests() {
     assert(ctrl.timeouts.size === 1, "Expected tracked timeout");
     ctrl.destroy();
     assert(ctrl.timeouts.size === 0 && ctrl.rafId === null && ctrl.resizeHandler === null, "destroy() must clean up all timers and listeners");
+  });
+
+  run("Mixed SRS format selector introduces new cards with flashcard and rotates old cards", () => {
+    const now = Date.now();
+    const freshCard = { id: "s1", deckId: "d1", word: "alpha", meaning: "m1", flashcardSeenCount: 0, fsrs: createInitialFsrs(now), deletedAt: null };
+    const seenCard = {
+      id: "s2",
+      deckId: "d1",
+      word: "beta",
+      meaning: "m2",
+      flashcardSeenCount: 2,
+      fsrs: { ...createInitialFsrs(now - 2 * MS_PER_DAY), state: "review", stability: 2, dueAt: now - 1000, reps: 2 },
+      deletedAt: null,
+    };
+    assert(pickSrsCardFormat(freshCard, { enabledFormats: ["typing", "quiz"], prevFormat: "flashcard", turnIndex: 1 }) === "flashcard", "Unseen card must always use flashcard");
+    const f1 = pickSrsCardFormat(seenCard, { enabledFormats: ["flashcard", "typing", "dictation", "quiz"], prevFormat: null, turnIndex: 0 });
+    const f2 = pickSrsCardFormat(seenCard, { enabledFormats: ["flashcard", "typing", "dictation", "quiz"], prevFormat: f1, turnIndex: 1 });
+    assert(f1 !== f2, `Expected rotation without repeating ${f1}`);
+    assert(normalizeSrsFormats([]).length === 4, "Empty format list must fall back to all 4 formats");
+    const q = buildStudyQueue([freshCard, seenCard], "mixed", { now });
+    assert(q.length === 2 && q[0].id === "s2", "Mixed SRS queue must prioritize due review card before new card");
+  });
+
+  run("WebGL shader3d stats and pulse helpers execute safely", () => {
+    triggerShaderPulse(240, 220, 0.9);
+    setShader3DPaused(true);
+    setShader3DPaused(false);
+    const st = getShaderStats();
+    assert(typeof st.supported === "boolean" && typeof st.enabled === "boolean" && typeof st.framesDrawn === "number", "getShaderStats must return structured metrics");
+  });
+
+  run("liquid-glass-js Container, Button, and global glassControls work cleanly", () => {
+    assert(typeof window.Container === "function" && typeof window.Button === "function", "liquid-glass-js classes missing");
+    assert(window.glassControls && typeof window.glassControls.bevelWidth === "number", "window.glassControls missing crystal optical params");
+    assert(GLASS_PRESETS.crystal && GLASS_PRESETS.frosted && GLASS_PRESETS.thick && GLASS_PRESETS.minimal, "GLASS_PRESETS incomplete");
+    const prev = getGlassParams();
+    try {
+      const updated = updateGlassParams({
+        blurRadius: 7.5,
+        bevelWidth: 0.31,
+        chromaticAberration: 0.22,
+        specularIntensity: 1.15,
+        saturation: 1.45,
+      });
+      assert(Math.abs(updated.blurRadius - 7.5) < 0.001, "updateGlassParams blurRadius failed");
+      assert(Math.abs(updated.bevelWidth - 0.31) < 0.001, "updateGlassParams bevelWidth failed");
+      assert(Math.abs(updated.chromaticAberration - 0.22) < 0.001, "updateGlassParams chromaticAberration failed");
+      assert(Math.abs(updated.specularIntensity - 1.15) < 0.001, "updateGlassParams specularIntensity failed");
+      assert(Math.abs(updated.saturation - 1.45) < 0.001, "updateGlassParams saturation failed");
+    } finally {
+      updateGlassParams(prev);
+    }
+  });
+
+  run("Liquid Logo params, ShaderGradient presets, and R3F React 18/19 version matrix are valid", () => {
+    const lp = getLiquidLogoParams();
+    assert(lp.patternScale >= 1 && lp.liquid >= 0 && lp.speed >= 0, "Invalid liquid logo params");
+    assert(typeof getLiquidLogoStats().supported === "boolean", "getLiquidLogoStats missing supported");
+    const sg = resolveThemeGradientConfig("midnight", { preset: "sunset", type: "waterPlane" });
+    assert(sg.color1 === SHADER_GRADIENT_PRESETS.sunset.color1, "Preset color1 mismatch");
+    assert(R3F_COMPAT_MATRIX.react18.r3f.includes("^8") && R3F_COMPAT_MATRIX.react19.r3f.includes("^9"), "R3F compatibility pairing mismatch");
+    assert(R3F_COMPAT_MATRIX.active.react.startsWith("19.") && R3F_COMPAT_MATRIX.active.r3f.startsWith("9."), "Active React/R3F pairing mismatch");
   });
 
   const allPassed = results.every((r) => r.passed);

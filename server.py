@@ -110,6 +110,48 @@ def empty_snapshot() -> dict[str, Any]:
             "relearningSteps": [10],
             "maxInterval": 36500,
             "keybindings": {},
+            "srsReviewFormats": ["flashcard", "typing", "dictation", "quiz"],
+            "enableShader3d": True,
+            "shaderGradient": {
+                "preset": "auto",
+                "type": "waterPlane",
+                "color1": "",
+                "color2": "",
+                "color3": "",
+                "uSpeed": 0.28,
+                "uStrength": 2.6,
+                "uDensity": 1.3,
+                "uFrequency": 4.5,
+                "cDistance": 3.4,
+                "cPolarAngle": 115,
+            },
+            "liquidLogo": {
+                "patternScale": 2,
+                "refraction": 0.015,
+                "edge": 0.4,
+                "patternBlur": 0.005,
+                "liquid": 0.07,
+                "speed": 0.3,
+            },
+            "glassParams": {
+                "enabled": True,
+                "preset": "crystal",
+                "edgeIntensity": 0.028,
+                "rimIntensity": 0.085,
+                "baseIntensity": 0.015,
+                "edgeDistance": 0.14,
+                "rimDistance": 0.65,
+                "baseDistance": 0.1,
+                "cornerBoost": 0.028,
+                "rippleEffect": 0.08,
+                "blurRadius": 3.2,
+                "tintOpacity": 0.08,
+                "bevelWidth": 0.24,
+                "chromaticAberration": 0.14,
+                "specularIntensity": 1.0,
+                "saturation": 1.38,
+                "warp": False,
+            },
             "highScores": {"rain": 0, "match": 0, "scramble": 0},
             "updatedAt": 0,
         },
@@ -212,6 +254,22 @@ def merge_snapshots(a: dict[str, Any] | None, b: dict[str, Any] | None) -> dict[
         vol_num = 0.9
     merged_settings["audioVolume"] = max(0.0, min(1.0, vol_num))
     merged_settings["autoPlayAudio"] = merged_settings.get("autoPlayAudio") is not False
+    merged_settings["enableShader3d"] = merged_settings.get("enableShader3d") is not False
+    allowed_fmts = ("flashcard", "typing", "dictation", "quiz")
+    raw_fmts = merged_settings.get("srsReviewFormats")
+    if isinstance(raw_fmts, list):
+        clean_fmts = []
+        for fmt in raw_fmts:
+            if fmt in allowed_fmts and fmt not in clean_fmts:
+                clean_fmts.append(fmt)
+        merged_settings["srsReviewFormats"] = clean_fmts if clean_fmts else list(allowed_fmts)
+    else:
+        merged_settings["srsReviewFormats"] = list(allowed_fmts)
+    for dict_key in ("shaderGradient", "liquidLogo", "glassParams"):
+        base_d = dict(empty_snapshot()["settings"][dict_key])
+        lose_d = loser_set.get(dict_key) if isinstance(loser_set.get(dict_key), dict) else {}
+        win_d = winner_set.get(dict_key) if isinstance(winner_set.get(dict_key), dict) else {}
+        merged_settings[dict_key] = {**base_d, **lose_d, **win_d}
 
     return {
         "schemaVersion": 1,

@@ -358,7 +358,14 @@ class LexiVaultBackendTests(unittest.TestCase):
             "static/manifest.webmanifest",
             "static/icon.svg",
             "static/js/scene3d.js",
-            "static/js/liquid-glass.js",
+            "static/js/shader3d.js",
+            "static/js/shader_gradient.js",
+            "static/js/liquid_logo.js",
+            "static/js/r3f_studio.js",
+            "static/js/game_sfx.js",
+            "static/vendor/liquid-glass-js/glass.css",
+            "static/vendor/liquid-glass-js/container.js",
+            "static/vendor/liquid-glass-js/button.js",
             "static/js/glass.js",
             "static/js/motion.js",
         ):
@@ -507,6 +514,50 @@ class LexiVaultBackendTests(unittest.TestCase):
         self.assertAlmostEqual(clamped["settings"]["audioVolume"], 1.0)
         clamped_low = server.merge_snapshots({}, {"settings": {"audioVolume": -0.5, "updatedAt": 30}})
         self.assertAlmostEqual(clamped_low["settings"]["audioVolume"], 0.0)
+
+    def test_merge_preserves_srs_formats_and_shader_setting(self) -> None:
+        merged = server.merge_snapshots(
+            {
+                "settings": {
+                    "srsReviewFormats": ["flashcard"],
+                    "enableShader3d": True,
+                    "shaderGradient": {"preset": "auto", "type": "plane"},
+                    "liquidLogo": {"patternScale": 2},
+                    "glassParams": {"blurRadius": 3.2, "bevelWidth": 0.24},
+                    "updatedAt": 10,
+                }
+            },
+            {
+                "settings": {
+                    "srsReviewFormats": ["typing", "quiz", "invalid", "typing"],
+                    "enableShader3d": False,
+                    "shaderGradient": {"preset": "aurora", "uSpeed": 0.45},
+                    "liquidLogo": {"speed": 0.6},
+                    "glassParams": {
+                        "enabled": True,
+                        "preset": "thick",
+                        "blurRadius": 2.2,
+                        "tintOpacity": 0.04,
+                        "bevelWidth": 0.34,
+                        "chromaticAberration": 0.28,
+                        "specularIntensity": 1.25,
+                        "saturation": 1.52,
+                    },
+                    "updatedAt": 20,
+                }
+            },
+        )
+        self.assertEqual(merged["settings"]["srsReviewFormats"], ["typing", "quiz"])
+        self.assertFalse(merged["settings"]["enableShader3d"])
+        self.assertEqual(merged["settings"]["shaderGradient"]["preset"], "aurora")
+        self.assertAlmostEqual(merged["settings"]["liquidLogo"]["speed"], 0.6)
+        self.assertAlmostEqual(merged["settings"]["glassParams"]["blurRadius"], 2.2)
+        self.assertEqual(merged["settings"]["glassParams"]["preset"], "thick")
+        self.assertTrue(merged["settings"]["glassParams"]["enabled"])
+        self.assertAlmostEqual(merged["settings"]["glassParams"]["bevelWidth"], 0.34)
+        self.assertAlmostEqual(merged["settings"]["glassParams"]["chromaticAberration"], 0.28)
+        self.assertAlmostEqual(merged["settings"]["glassParams"]["specularIntensity"], 1.25)
+        self.assertAlmostEqual(merged["settings"]["glassParams"]["saturation"], 1.52)
 
 
 if __name__ == "__main__":

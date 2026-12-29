@@ -57,6 +57,45 @@ export const RATING = Object.freeze({
   EASY: 4,
 });
 
+export const SRS_REVIEW_FORMATS = Object.freeze([
+  "flashcard",
+  "typing",
+  "dictation",
+  "quiz",
+]);
+
+export function normalizeSrsFormats(formats) {
+  if (!Array.isArray(formats)) return [...SRS_REVIEW_FORMATS];
+  const seen = new Set();
+  const out = [];
+  for (const f of formats) {
+    if (SRS_REVIEW_FORMATS.includes(f) && !seen.has(f)) {
+      seen.add(f);
+      out.push(f);
+    }
+  }
+  return out.length ? out : [...SRS_REVIEW_FORMATS];
+}
+
+export function pickSrsCardFormat(card, options = {}) {
+  const { enabledFormats, prevFormat = null, turnIndex = 0 } = options;
+  if (!card || (card.flashcardSeenCount || 0) < 1) {
+    return "flashcard";
+  }
+  const pool = normalizeSrsFormats(enabledFormats);
+  if (pool.length === 1) return pool[0];
+
+  const ordered = ["typing", "dictation", "quiz", "flashcard"].filter((f) =>
+    pool.includes(f)
+  );
+  const candidates =
+    ordered.length >= 2 && prevFormat
+      ? ordered.filter((f) => f !== prevFormat)
+      : ordered;
+  const idx = Math.abs(Math.floor(turnIndex + (card.fsrs?.reps || 0))) % candidates.length;
+  return candidates[idx];
+}
+
 function clamp(v, min, max) {
   return Math.min(max, Math.max(min, v));
 }

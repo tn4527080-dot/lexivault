@@ -1,14 +1,20 @@
-const CACHE_NAME = "lexivault-shell-v10";
+const CACHE_NAME = "lexivault-shell-v13";
 const SHELL_ASSETS = [
   "./",
   "./index.html",
   "./css/themes.css",
   "./css/main.css",
-  "./js/liquid-glass.js",
+  "./vendor/liquid-glass-js/glass.css",
+  "./vendor/liquid-glass-js/container.js",
+  "./vendor/liquid-glass-js/button.js",
   "./js/glass.js",
   "./js/motion.js",
   "./js/app.js",
   "./js/scene3d.js",
+  "./js/shader3d.js",
+  "./js/shader_gradient.js",
+  "./js/liquid_logo.js",
+  "./js/r3f_studio.js",
   "./js/fsrs.js",
   "./js/fsrs_optimizer.js",
   "./js/storage.js",

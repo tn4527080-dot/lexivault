@@ -222,7 +222,7 @@ export class ArcadeController {
         ${metrics.length ? `<div class="podium-metrics">${metricsHtml}</div>` : ""}
         <div class="row-inline" style="justify-content:center;margin-top:6px">
           <button class="btn btn-primary" id="retryBtn" type="button">${icon("play", 13)} Chơi lại</button>
-          <button class="btn" id="backArcadeBtn" type="button">Về danh sách game</button>
+          <button class="btn" id="backArcadeBtn" type="button">Về sảnh</button>
         </div>
       </div>
     `;
@@ -272,7 +272,7 @@ export class ArcadeController {
             <span id="rainLives" class="lives-strip hud-pill" aria-label="3 mạng">${icon("heart", 15, "heart-full")}${icon("heart", 15, "heart-full")}${icon("heart", 15, "heart-full")}</span>
             ${renderSfxToggleBtn()}
           </div>
-          <button class="btn btn-sm" id="gameCloseBtn" type="button">Đóng trò chơi</button>
+          <button class="btn btn-sm" id="gameCloseBtn" type="button">Thoát</button>
         </div>
 
         <div class="rain-arena" id="rainArena">
@@ -282,7 +282,7 @@ export class ArcadeController {
 
         <div class="rain-controls-wrap">
           <div class="rain-lock-bar">
-            <span id="rainLockStatus" class="rain-lock-status">Gõ từ tiếng Anh tương ứng với nghĩa trên thiên thạch để khóa mục tiêu</span>
+            <span id="rainLockStatus" class="rain-lock-status">Gõ từ tiếng Anh để khóa mục tiêu</span>
           </div>
           <form id="rainForm" class="rain-input-row" autocomplete="off">
             <input id="rainInput" class="typing-input" type="text" placeholder="Gõ từ tiếng Anh và nhấn Enter..." autocapitalize="off" spellcheck="false" />
@@ -439,7 +439,7 @@ export class ArcadeController {
     const updateLockStatus = () => {
       if (!lockStatusEl) return;
       if (!currentTyped) {
-        lockStatusEl.textContent = "Gõ từ tiếng Anh tương ứng với nghĩa trên thiên thạch để khóa mục tiêu";
+        lockStatusEl.textContent = "Gõ từ tiếng Anh để khóa mục tiêu";
         lockStatusEl.classList.remove("is-locked", "is-miss");
         return;
       }
@@ -1235,7 +1235,7 @@ export class ArcadeController {
             <span class="hud-pill">Thời gian: <strong id="matchTime">0s</strong></span>
             ${renderSfxToggleBtn()}
           </div>
-          <button class="btn btn-sm" id="gameCloseBtn" type="button">Đóng trò chơi</button>
+          <button class="btn btn-sm" id="gameCloseBtn" type="button">Thoát</button>
         </div>
         <div class="match-table">
           <div class="match-grid" id="matchGrid"></div>
@@ -1446,7 +1446,7 @@ export class ArcadeController {
               <span class="hud-pill">Điểm: <strong id="scrambleScore">${score}</strong></span>
               ${renderSfxToggleBtn()}
             </div>
-            <button class="btn btn-sm" id="gameCloseBtn" type="button">Đóng trò chơi</button>
+            <button class="btn btn-sm" id="gameCloseBtn" type="button">Thoát</button>
           </div>
 
           <div class="scramble-progress-track" id="scrambleProgress" aria-hidden="true">${progressHtml}</div>
@@ -1475,11 +1475,11 @@ export class ArcadeController {
             <div class="letter-pool" id="scramblePool"></div>
 
             <div id="scrambleFeedback" class="scramble-feedback-pill">
-              Nhấn các quân chữ 3D hoặc gõ trực tiếp trên bàn phím (Backspace để xóa).
+              Chọn chữ hoặc gõ bàn phím
             </div>
 
             <div class="row-inline" style="justify-content:center">
-              <button class="btn btn-sm btn-soft" id="scrambleHintBtn" type="button">${icon("lightbulb", 14)} Gợi ý 1 chữ (-5)</button>
+              <button class="btn btn-sm btn-soft" id="scrambleHintBtn" type="button">${icon("lightbulb", 14)} Gợi ý (-5)</button>
               <button class="btn btn-sm" id="scrambleClearBtn" type="button">${icon("undo", 14)} Xếp lại</button>
               <button class="btn btn-sm" id="scrambleSkipBtn" type="button">Bỏ qua ${icon("arrowRight", 14)}</button>
             </div>
