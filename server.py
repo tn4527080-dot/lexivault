@@ -82,6 +82,30 @@ def now_ms() -> int:
     return int(time.time() * 1000)
 
 
+FSRS7_DEFAULT_WEIGHTS = [
+    0.1104, 2.2395, 3.9221, 11.7841,
+    6.1686, 0.6457, 3.6807,
+    1.9795, 0.0, 1.3826, 0.7024, 0.5999, 0.8146, 0.6398, 1.0,
+    1.3207, 0.6707, 3.8668, 0.4416, 0.0934, 1.8631, 0.6162, 1.0869,
+    0.1567, 0.0801, 0.2421, 0.9464, 0.1433, 0.7145, 0.0, 0.5667, 0.3734, 0.5333, 0.3048,
+]
+
+VALID_PIXEL_THEMES = {"tid", "sky8bit", "cream", "sakura8bit", "cosmos", "arcade"}
+
+
+def normalize_theme_id(theme_id: Any) -> str:
+    t = str(theme_id or "").strip()
+    if t in VALID_PIXEL_THEMES:
+        return t
+    if t in ("midnight", "obsidian"):
+        return "cosmos"
+    if t == "sakura":
+        return "sakura8bit"
+    if t == "oxford":
+        return "cream"
+    return "tid"
+
+
 def empty_snapshot() -> dict[str, Any]:
     return {
         "schemaVersion": 1,
@@ -89,20 +113,16 @@ def empty_snapshot() -> dict[str, Any]:
         "cards": [],
         "reviewLogs": [],
         "settings": {
-            "theme": "fjord",
+            "theme": "tid",
+            "enablePixelCursor": True,
+            "enablePixelBursts": True,
             "audioAccent": "us",
             "audioVolume": 0.9,
             "autoPlayAudio": True,
             "desiredRetention": 0.9,
             "dailyNewLimit": 30,
-            "fsrsWeights": [
-                0.212, 1.2931, 2.3065, 8.2956,
-                6.4133, 0.8334, 3.0194, 0.001,
-                1.8722, 0.1666, 0.796, 1.4835,
-                0.0614, 0.2629, 1.6483, 0.6014,
-                1.8729, 0.5425, 0.0912, 0.0658,
-                0.1542,
-            ],
+            "fsrsVersion": 7,
+            "fsrsWeights": list(FSRS7_DEFAULT_WEIGHTS),
             "fsrsOptimizedAt": 0,
             "fsrsMetrics": None,
             "enableFuzz": True,
@@ -111,47 +131,6 @@ def empty_snapshot() -> dict[str, Any]:
             "maxInterval": 36500,
             "keybindings": {},
             "srsReviewFormats": ["flashcard", "typing", "dictation", "quiz"],
-            "enableShader3d": True,
-            "shaderGradient": {
-                "preset": "auto",
-                "type": "waterPlane",
-                "color1": "",
-                "color2": "",
-                "color3": "",
-                "uSpeed": 0.28,
-                "uStrength": 2.6,
-                "uDensity": 1.3,
-                "uFrequency": 4.5,
-                "cDistance": 3.4,
-                "cPolarAngle": 115,
-            },
-            "liquidLogo": {
-                "patternScale": 2,
-                "refraction": 0.015,
-                "edge": 0.4,
-                "patternBlur": 0.005,
-                "liquid": 0.07,
-                "speed": 0.3,
-            },
-            "glassParams": {
-                "enabled": True,
-                "preset": "crystal",
-                "edgeIntensity": 0.028,
-                "rimIntensity": 0.085,
-                "baseIntensity": 0.015,
-                "edgeDistance": 0.14,
-                "rimDistance": 0.65,
-                "baseDistance": 0.1,
-                "cornerBoost": 0.028,
-                "rippleEffect": 0.08,
-                "blurRadius": 3.2,
-                "tintOpacity": 0.08,
-                "bevelWidth": 0.24,
-                "chromaticAberration": 0.14,
-                "specularIntensity": 1.0,
-                "saturation": 1.38,
-                "warp": False,
-            },
             "highScores": {"rain": 0, "match": 0, "scramble": 0},
             "updatedAt": 0,
         },
@@ -254,7 +233,22 @@ def merge_snapshots(a: dict[str, Any] | None, b: dict[str, Any] | None) -> dict[
         vol_num = 0.9
     merged_settings["audioVolume"] = max(0.0, min(1.0, vol_num))
     merged_settings["autoPlayAudio"] = merged_settings.get("autoPlayAudio") is not False
-    merged_settings["enableShader3d"] = merged_settings.get("enableShader3d") is not False
+    merged_settings["theme"] = normalize_theme_id(merged_settings.get("theme"))
+    merged_settings["enablePixelCursor"] = merged_settings.get("enablePixelCursor") is not False
+    merged_settings["enablePixelBursts"] = merged_settings.get("enablePixelBursts") is not False
+    merged_settings["fsrsVersion"] = 7
+    raw_weights = merged_settings.get("fsrsWeights")
+    if not isinstance(raw_weights, list) or len(raw_weights) != 34:
+        merged_settings["fsrsWeights"] = list(FSRS7_DEFAULT_WEIGHTS)
+    else:
+        clean_w: list[float] = []
+        for idx, val in enumerate(raw_weights):
+            try:
+                num = float(val)
+                clean_w.append(num if (num == num) else FSRS7_DEFAULT_WEIGHTS[idx])
+            except (TypeError, ValueError):
+                clean_w.append(FSRS7_DEFAULT_WEIGHTS[idx])
+        merged_settings["fsrsWeights"] = clean_w
     allowed_fmts = ("flashcard", "typing", "dictation", "quiz")
     raw_fmts = merged_settings.get("srsReviewFormats")
     if isinstance(raw_fmts, list):
@@ -265,11 +259,8 @@ def merge_snapshots(a: dict[str, Any] | None, b: dict[str, Any] | None) -> dict[
         merged_settings["srsReviewFormats"] = clean_fmts if clean_fmts else list(allowed_fmts)
     else:
         merged_settings["srsReviewFormats"] = list(allowed_fmts)
-    for dict_key in ("shaderGradient", "liquidLogo", "glassParams"):
-        base_d = dict(empty_snapshot()["settings"][dict_key])
-        lose_d = loser_set.get(dict_key) if isinstance(loser_set.get(dict_key), dict) else {}
-        win_d = winner_set.get(dict_key) if isinstance(winner_set.get(dict_key), dict) else {}
-        merged_settings[dict_key] = {**base_d, **lose_d, **win_d}
+    for obsolete_key in ("shaderGradient", "liquidLogo", "glassParams", "enableShader3d"):
+        merged_settings.pop(obsolete_key, None)
 
     return {
         "schemaVersion": 1,

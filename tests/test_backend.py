@@ -162,7 +162,7 @@ class LexiVaultBackendTests(unittest.TestCase):
         self.assertEqual(card["imageUrl"], "https://example.org/img.jpg")
         self.assertEqual(card["flashcardSeenCount"], 2)
         self.assertEqual([r["id"] for r in merged["reviewLogs"]], ["r1", "r2"])
-        self.assertEqual(merged["settings"]["theme"], "oxford")
+        self.assertEqual(merged["settings"]["theme"], "cream")
         self.assertEqual(merged["settings"]["highScores"], {"rain": 120, "match": 50, "scramble": 30})
 
     def test_xlsx_parser_preserves_column_alignment_with_empty_cells(self) -> None:
@@ -220,8 +220,8 @@ class LexiVaultBackendTests(unittest.TestCase):
         self.assertEqual(card["synonyms"], ["calm"])
         self.assertEqual(card["examples"], ["x"])
 
-    def test_merge_preserves_fsrs6_settings_and_bury_suspend_fields(self) -> None:
-        custom_w = [0.3] * 21
+    def test_merge_preserves_fsrs7_settings_and_bury_suspend_fields(self) -> None:
+        custom_w = [round(v + 0.01, 4) for v in server.FSRS7_DEFAULT_WEIGHTS]
         snap_a = {
             "cards": [{"id": "c1", "suspended": False, "buriedUntil": None, "updatedAt": 10}],
             "settings": {"enableFuzz": True, "updatedAt": 10},
@@ -239,10 +239,17 @@ class LexiVaultBackendTests(unittest.TestCase):
         merged = server.merge_snapshots(snap_a, snap_b)
         self.assertTrue(merged["cards"][0]["suspended"])
         self.assertEqual(merged["cards"][0]["buriedUntil"], 999999999)
+        self.assertEqual(merged["settings"]["fsrsVersion"], 7)
+        self.assertEqual(len(merged["settings"]["fsrsWeights"]), 34)
         self.assertEqual(merged["settings"]["fsrsWeights"], custom_w)
         self.assertFalse(merged["settings"]["enableFuzz"])
         self.assertEqual(merged["settings"]["learningSteps"], [1, 10, 30])
         self.assertEqual(merged["settings"]["maxInterval"], 365)
+
+        # Legacy 21-param FSRS-6 arrays auto-migrate to 34-param FSRS-7 defaults
+        migrated = server.merge_snapshots({}, {"settings": {"fsrsWeights": [0.3] * 21, "updatedAt": 30}})
+        self.assertEqual(len(migrated["settings"]["fsrsWeights"]), 34)
+        self.assertEqual(migrated["settings"]["fsrsWeights"], server.FSRS7_DEFAULT_WEIGHTS)
 
     def test_audio_proxy_ssrf_allowlist(self) -> None:
         self.assertTrue(
@@ -357,19 +364,32 @@ class LexiVaultBackendTests(unittest.TestCase):
             "static/sw.js",
             "static/manifest.webmanifest",
             "static/icon.svg",
+            "static/img/logo-app.webp",
+            "static/img/mascots/mascot-cat-hero.webp",
+            "static/img/mascots/mascot-cat-hero-sheet.webp",
+            "static/img/mascots/mascot-srs.webp",
+            "static/img/mascots/mascot-decks.webp",
+            "static/img/mascots/mascot-import.webp",
+            "static/img/mascots/mascot-stats.webp",
+            "static/img/mascots/mascot-arcade.webp",
+            "static/js/hero_cat.js",
+            "static/cursor/tid-arrow.svg",
+            "static/cursor/tid-hand.svg",
+            "static/cursor/tid-text.svg",
             "static/js/scene3d.js",
+            "static/js/game_sfx.js",
+            "static/js/motion.js",
+        ):
+            self.assertIn(required, files, f"Missing deploy file: {required}")
+        for removed in (
+            "static/js/glass.js",
             "static/js/shader3d.js",
             "static/js/shader_gradient.js",
             "static/js/liquid_logo.js",
             "static/js/r3f_studio.js",
-            "static/js/game_sfx.js",
             "static/vendor/liquid-glass-js/glass.css",
-            "static/vendor/liquid-glass-js/container.js",
-            "static/vendor/liquid-glass-js/button.js",
-            "static/js/glass.js",
-            "static/js/motion.js",
         ):
-            self.assertIn(required, files, f"Missing deploy file: {required}")
+            self.assertNotIn(removed, files, f"Obsolete heavy file must not be deployed: {removed}")
         for rel_path in files:
             self.assertFalse(rel_path.startswith("data/"), f"Must never upload data/: {rel_path}")
             self.assertFalse(rel_path.endswith(".sqlite3"), f"Must never upload sqlite3: {rel_path}")
@@ -515,49 +535,43 @@ class LexiVaultBackendTests(unittest.TestCase):
         clamped_low = server.merge_snapshots({}, {"settings": {"audioVolume": -0.5, "updatedAt": 30}})
         self.assertAlmostEqual(clamped_low["settings"]["audioVolume"], 0.0)
 
-    def test_merge_preserves_srs_formats_and_shader_setting(self) -> None:
+    def test_merge_preserves_srs_formats_pixel_toggles_and_strips_obsolete_fx(self) -> None:
         merged = server.merge_snapshots(
             {
                 "settings": {
+                    "theme": "fjord",
                     "srsReviewFormats": ["flashcard"],
+                    "enablePixelCursor": True,
+                    "enablePixelBursts": True,
                     "enableShader3d": True,
-                    "shaderGradient": {"preset": "auto", "type": "plane"},
+                    "shaderGradient": {"preset": "auto"},
                     "liquidLogo": {"patternScale": 2},
-                    "glassParams": {"blurRadius": 3.2, "bevelWidth": 0.24},
+                    "glassParams": {"blurRadius": 3.2},
                     "updatedAt": 10,
                 }
             },
             {
                 "settings": {
+                    "theme": "midnight",
                     "srsReviewFormats": ["typing", "quiz", "invalid", "typing"],
+                    "enablePixelCursor": False,
+                    "enablePixelBursts": False,
                     "enableShader3d": False,
-                    "shaderGradient": {"preset": "aurora", "uSpeed": 0.45},
+                    "shaderGradient": {"preset": "aurora"},
                     "liquidLogo": {"speed": 0.6},
-                    "glassParams": {
-                        "enabled": True,
-                        "preset": "thick",
-                        "blurRadius": 2.2,
-                        "tintOpacity": 0.04,
-                        "bevelWidth": 0.34,
-                        "chromaticAberration": 0.28,
-                        "specularIntensity": 1.25,
-                        "saturation": 1.52,
-                    },
+                    "glassParams": {"blurRadius": 2.2},
                     "updatedAt": 20,
                 }
             },
         )
+        self.assertEqual(merged["settings"]["theme"], "cosmos")
         self.assertEqual(merged["settings"]["srsReviewFormats"], ["typing", "quiz"])
-        self.assertFalse(merged["settings"]["enableShader3d"])
-        self.assertEqual(merged["settings"]["shaderGradient"]["preset"], "aurora")
-        self.assertAlmostEqual(merged["settings"]["liquidLogo"]["speed"], 0.6)
-        self.assertAlmostEqual(merged["settings"]["glassParams"]["blurRadius"], 2.2)
-        self.assertEqual(merged["settings"]["glassParams"]["preset"], "thick")
-        self.assertTrue(merged["settings"]["glassParams"]["enabled"])
-        self.assertAlmostEqual(merged["settings"]["glassParams"]["bevelWidth"], 0.34)
-        self.assertAlmostEqual(merged["settings"]["glassParams"]["chromaticAberration"], 0.28)
-        self.assertAlmostEqual(merged["settings"]["glassParams"]["specularIntensity"], 1.25)
-        self.assertAlmostEqual(merged["settings"]["glassParams"]["saturation"], 1.52)
+        self.assertFalse(merged["settings"]["enablePixelCursor"])
+        self.assertFalse(merged["settings"]["enablePixelBursts"])
+        self.assertNotIn("enableShader3d", merged["settings"])
+        self.assertNotIn("shaderGradient", merged["settings"])
+        self.assertNotIn("liquidLogo", merged["settings"])
+        self.assertNotIn("glassParams", merged["settings"])
 
 
 if __name__ == "__main__":

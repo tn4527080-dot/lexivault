@@ -1,6 +1,6 @@
 /**
- * Learning Analytics: 30-day FSRS-6 due forecast, True Retention, maturity breakdown,
- * average stability/difficulty, suspended/buried tracking, and Leech detector.
+ * Learning Analytics: 30-day FSRS-7 dual-stability due forecast, True Retention,
+ * maturity breakdown, average S_long/S_short/difficulty, suspended/buried tracking, and Leech detector.
  */
 
 import { createInitialFsrs, isCardBuried, isCardSuspended, MS_PER_DAY } from "./fsrs.js";
@@ -24,6 +24,8 @@ export function computeAnalytics(cards, reviewLogs, now = Date.now()) {
   let masteredCount = 0;
   let stabSum = 0;
   let stabCount = 0;
+  let shortStabSum = 0;
+  let shortStabCount = 0;
   let diffSum = 0;
   let diffCount = 0;
 
@@ -45,6 +47,8 @@ export function computeAnalytics(cards, reviewLogs, now = Date.now()) {
     if ((f.stability || 0) > 0) {
       stabSum += f.stability;
       stabCount += 1;
+      shortStabSum += f.shortTermStability > 0 ? f.shortTermStability : 0.8 * f.stability;
+      shortStabCount += 1;
     }
     if ((f.difficulty || 0) > 0) {
       diffSum += f.difficulty;
@@ -115,6 +119,7 @@ export function computeAnalytics(cards, reviewLogs, now = Date.now()) {
     youngReviewCount,
     masteredCount,
     avgStability: stabCount > 0 ? Number((stabSum / stabCount).toFixed(1)) : 0,
+    avgShortStability: shortStabCount > 0 ? Number((shortStabSum / shortStabCount).toFixed(1)) : 0,
     avgDifficulty: diffCount > 0 ? Number((diffSum / diffCount).toFixed(1)) : 0,
     trueRetention,
     totalReviews: logs.length,

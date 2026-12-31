@@ -1,46 +1,42 @@
 /**
  * In-browser automated self-test suite exposed as window.runLexiVaultSelfTests()
  * and auto-rendered when visiting ?selftest=1.
+ * Covers Official FSRS-7 (34 params, dual-stability S_long/S_short, Newton solver, 34-param optimizer),
+ * Pixel 120 FPS zero-idle bursts, theme migration, sync retries, audio, speech, and arcade.
  */
 
 import {
   applyLoadBalancedFuzz,
   buildStudyQueue,
   createInitialFsrs,
-  FSRS6_DEFAULT_WEIGHTS,
+  FSRS_VERSION,
+  FSRS7_DEFAULT_WEIGHTS,
   getDeckProgress,
+  initDualState,
   MS_PER_DAY,
   nextDifficulty,
   nextLocalMidnight,
   normalizeSrsFormats,
+  normalizeWeights,
   pickSrsCardFormat,
   RATING,
   retrievability,
   scheduleCard,
-  shortTermStability,
+  solveExactIntervalDays,
   startOfLocalDay,
+  stepDualState,
 } from "./fsrs.js";
 import { optimizeFsrsParameters } from "./fsrs_optimizer.js";
-import { mergeSnapshots } from "./storage.js";
+import { mergeSnapshots, normalizeThemeId } from "./storage.js";
 import { DEFAULT_KEYBINDINGS, rebindAction } from "./keybindings.js";
 import { scorePronunciation } from "./speech.js";
 import { computeAnalytics } from "./stats.js";
 import { runWithRetry } from "./sync.js";
 import { getAudioVolume, setAudioVolume } from "./audio.js";
 import { getCanvasFrameStats, triggerBurst } from "./scene3d.js";
-import {
-  getGlassParams,
-  GLASS_PRESETS,
-  isLiquidGlassAvailable,
-  updateGlassParams,
-} from "./glass.js";
 import { solveSpringLinear } from "./motion.js";
 import { isGameSfxEnabled, playTileClickSfx, setGameSfxEnabled } from "./game_sfx.js";
 import { ArcadeController } from "./games.js";
-import { getShaderStats, setShader3DPaused, triggerShaderPulse } from "./shader3d.js";
-import { getLiquidLogoParams, getLiquidLogoStats } from "./liquid_logo.js";
-import { resolveThemeGradientConfig, SHADER_GRADIENT_PRESETS } from "./shader_gradient.js";
-import { R3F_COMPAT_MATRIX } from "./r3f_studio.js";
 
 function assert(cond, message) {
   if (!cond) throw new Error(message);
@@ -57,35 +53,58 @@ export async function runLexiVaultSelfTests() {
     }
   };
 
-  run("FSRS-6 retrievability equals 0.90 at elapsed = stability for any w20 decay", () => {
-    const rDefault = retrievability(10, 10, FSRS6_DEFAULT_WEIGHTS);
-    assert(Math.abs(rDefault - 0.9) < 0.001, `Default w20 expected ~0.90, got ${rDefault}`);
-    const customW = [...FSRS6_DEFAULT_WEIGHTS];
-    customW[20] = 0.5;
-    const rCustom = retrievability(15, 15, customW);
-    assert(Math.abs(rCustom - 0.9) < 0.001, `Custom w20=0.5 expected ~0.90, got ${rCustom}`);
+  run("FSRS-7 exports 34 official weights, enforces box/monotonicity clamps, and upgrades 21-param legacy weights", () => {
+    assert(FSRS_VERSION === 7, `Expected FSRS_VERSION=7, got ${FSRS_VERSION}`);
+    assert(FSRS7_DEFAULT_WEIGHTS.length === 34, `Expected 34 default weights, got ${FSRS7_DEFAULT_WEIGHTS.length}`);
+    const upgraded = normalizeWeights(new Array(21).fill(0.5));
+    assert(upgraded.length === 34, `Legacy 21-param must upgrade to 34, got ${upgraded.length}`);
+    assert(Math.abs(upgraded[0] - FSRS7_DEFAULT_WEIGHTS[0]) < 1e-6, "Legacy array must migrate to official FSRS-7 defaults");
+    const messy = [...FSRS7_DEFAULT_WEIGHTS];
+    messy[0] = 5.0;
+    messy[1] = 2.0;
+    messy[2] = 1.0;
+    messy[3] = 0.5;
+    messy[25] = 0.8;
+    messy[26] = 0.2;
+    const clamped = normalizeWeights(messy);
+    assert(clamped[0] <= clamped[1] && clamped[1] <= clamped[2] && clamped[2] <= clamped[3], "w0..w3 monotonicity violated");
+    assert(clamped[25] <= clamped[26], "w25 <= w26 monotonicity violated");
   });
 
-  run("FSRS-6 linear damping stays bounded [1, 10] without ease-hell overflow", () => {
+  run("FSRS-7 dual-stability blended retrievability & Newton-Raphson exact interval solver match target retention", () => {
+    const st = { stability: 14.5, shortTermStability: 6.2 };
+    const r0 = retrievability(0, st, FSRS7_DEFAULT_WEIGHTS);
+    const r1 = retrievability(1, st, FSRS7_DEFAULT_WEIGHTS);
+    const r30 = retrievability(30, st, FSRS7_DEFAULT_WEIGHTS);
+    assert(r0 > 0.99 && r0 <= 1, `Expected R(0) ~ 1, got ${r0}`);
+    assert(r0 > r1 && r1 > r30 && r30 > 0, `Expected strictly decreasing R(t): ${r0}, ${r1}, ${r30}`);
+    const t90 = solveExactIntervalDays(st, 0.9, FSRS7_DEFAULT_WEIGHTS, 36500);
+    const rAtT90 = retrievability(t90, st, FSRS7_DEFAULT_WEIGHTS);
+    assert(Math.abs(rAtT90 - 0.9) < 0.002, `Newton solver R(t*)=${rAtT90} drifted from 0.90 (t*=${t90})`);
+  });
+
+  run("FSRS-7 surprise-weighted difficulty stays bounded [1, 10] and lapse resets S_short <= 0.8 * S_long", () => {
     let d = 5;
     for (let i = 0; i < 30; i++) {
-      d = nextDifficulty(d, RATING.AGAIN, FSRS6_DEFAULT_WEIGHTS);
+      d = nextDifficulty(d, RATING.AGAIN, 0.9, FSRS7_DEFAULT_WEIGHTS);
       assert(Number.isFinite(d) && d >= 1 && d <= 10, `Difficulty out of range: ${d}`);
     }
-    assert(d > 8 && d <= 10, `Expected high bounded difficulty, got ${d}`);
+    assert(d > 7 && d <= 10, `Expected high bounded difficulty, got ${d}`);
+
+    const dHighSurprise = nextDifficulty(5, RATING.AGAIN, 0.95, FSRS7_DEFAULT_WEIGHTS);
+    const dLowSurprise = nextDifficulty(5, RATING.AGAIN, 0.3, FSRS7_DEFAULT_WEIGHTS);
+    assert(dHighSurprise > dLowSurprise, `High-R lapse must increase D more than low-R lapse: ${dHighSurprise} vs ${dLowSurprise}`);
+
+    const st0 = initDualState(RATING.GOOD, FSRS7_DEFAULT_WEIGHTS);
+    const afterGood = stepDualState(st0, 3, RATING.GOOD, FSRS7_DEFAULT_WEIGHTS);
+    const afterLapse = stepDualState(afterGood, 5, RATING.AGAIN, FSRS7_DEFAULT_WEIGHTS);
+    assert(
+      afterLapse.shortTermStability <= 0.8 * afterLapse.stability + 1e-6,
+      `Expected S_short <= 0.8*S_long on lapse, got ${afterLapse.shortTermStability} vs ${afterLapse.stability}`
+    );
   });
 
-  run("FSRS-6 same-day review stability (w17..w19) never shrinks on Good/Easy", () => {
-    const sBefore = 5.0;
-    const sGood = shortTermStability(sBefore, RATING.GOOD, FSRS6_DEFAULT_WEIGHTS);
-    const sEasy = shortTermStability(sBefore, RATING.EASY, FSRS6_DEFAULT_WEIGHTS);
-    const sAgain = shortTermStability(sBefore, RATING.AGAIN, FSRS6_DEFAULT_WEIGHTS);
-    assert(sGood >= sBefore, `Same-day Good should not shrink stability (${sGood} < ${sBefore})`);
-    assert(sEasy >= sGood, `Same-day Easy should be >= Good (${sEasy} < ${sGood})`);
-    assert(sAgain < sBefore, `Same-day Again should decrease stability (${sAgain} >= ${sBefore})`);
-  });
-
-  run("FSRS-6 review intervals strictly monotonic and lapse enters relearning", () => {
+  run("FSRS-7 review intervals strictly monotonic and lapse enters relearning", () => {
     const baseTime = 1_700_000_000_000;
     const card = {
       id: "t1",
@@ -96,7 +115,8 @@ export async function runLexiVaultSelfTests() {
       fsrs: {
         ...createInitialFsrs(baseTime - 10 * MS_PER_DAY),
         state: "review",
-        stability: 10,
+        stability: 12,
+        shortTermStability: 6,
         difficulty: 5,
         reps: 3,
         lapses: 0,
@@ -112,8 +132,9 @@ export async function runLexiVaultSelfTests() {
 
     assert(again.fsrs.state === "relearning", "Again on review must enter relearning");
     assert(again.fsrs.lapses === 1, "Again on review must increment lapses");
-    assert(hard.fsrs.scheduledDays < good.fsrs.scheduledDays, "Hard must be < Good");
-    assert(good.fsrs.scheduledDays < easy.fsrs.scheduledDays, "Good must be < Easy");
+    assert(again.fsrs.shortTermStability <= 0.8 * again.fsrs.stability + 1e-5, "Lapse must clamp shortTermStability");
+    assert(hard.fsrs.scheduledDays < good.fsrs.scheduledDays, `Hard (${hard.fsrs.scheduledDays}) must be < Good (${good.fsrs.scheduledDays})`);
+    assert(good.fsrs.scheduledDays < easy.fsrs.scheduledDays, `Good (${good.fsrs.scheduledDays}) must be < Easy (${easy.fsrs.scheduledDays})`);
   });
 
   run("Smart Load-Balancing Fuzzing chooses the least crowded day in fuzz band", () => {
@@ -142,8 +163,7 @@ export async function runLexiVaultSelfTests() {
     assert(q.length === 1 && q[0].id === "c1", `Expected only c1 studyable, got ${q.map((x) => x.id)}`);
   });
 
-  run("Personal FSRS-6 Optimizer reduces log-loss on user review history", () => {
-    // Generate 50 synthetic reviews where the learner recalls even at long intervals (high memory strength)
+  run("Personal FSRS-7 Optimizer (34 params) reduces log-loss on user review history", () => {
     const logs = [];
     const base = 1_700_000_000_000;
     for (let c = 0; c < 15; c++) {
@@ -151,13 +171,13 @@ export async function runLexiVaultSelfTests() {
       const cardId = `opt_card_${c}`;
       logs.push({ id: `${cardId}_0`, cardId, rating: 3, reviewedAt: t });
       for (let step = 1; step <= 4; step++) {
-        t += (step * 12) * MS_PER_DAY;
+        t += step * 14 * MS_PER_DAY;
         logs.push({ id: `${cardId}_${step}`, cardId, rating: 3, reviewedAt: t });
       }
     }
-    const res = optimizeFsrsParameters(logs, FSRS6_DEFAULT_WEIGHTS, { minSamples: 30, iterations: 24 });
+    const res = optimizeFsrsParameters(logs, FSRS7_DEFAULT_WEIGHTS, { minSamples: 30, iterations: 24 });
     assert(res.ok === true, `Expected optimizer ok, got ${JSON.stringify(res)}`);
-    assert(res.weights.length === 21, "Expected 21 weights");
+    assert(res.weights.length === 34, `Expected 34 weights, got ${res.weights.length}`);
     assert(res.improved === true && res.logLossAfter < res.logLossBefore, `Expected logLoss drop: ${res.logLossBefore} -> ${res.logLossAfter}`);
   });
 
@@ -173,7 +193,7 @@ export async function runLexiVaultSelfTests() {
     assert(getDeckProgress(cards, now).isTypingUnlocked === true, "Expected unlocked");
   });
 
-  run("mergeSnapshots preserves tombstones, enrichment arrays, max seen count, and FSRS-6 settings", () => {
+  run("mergeSnapshots preserves tombstones, enrichment arrays, migrates themes & FSRS-7 34-param settings", () => {
     const merged = mergeSnapshots(
       {
         decks: [{ id: "d1", name: "Old", updatedAt: 10, deletedAt: 10 }],
@@ -211,13 +231,26 @@ export async function runLexiVaultSelfTests() {
           },
         ],
         reviewLogs: [{ id: "r1", reviewedAt: 1 }, { id: "r2", reviewedAt: 2 }],
-        settings: { theme: "oxford", enableFuzz: false, highScores: { rain: 20, match: 99, scramble: 12 }, updatedAt: 2 },
+        settings: { theme: "oxford", enableFuzz: false, enablePixelCursor: false, highScores: { rain: 20, match: 99, scramble: 12 }, updatedAt: 2 },
       }
     );
     assert(merged.decks[0].deletedAt === 10, "Tombstone must be preserved");
     assert(merged.cards[0].synonyms.length === 2, "synonyms must be preserved");
-    assert(merged.settings.fsrsWeights.length === 21, "fsrsWeights must default/normalize to 21");
+    assert(merged.settings.fsrsWeights.length === 34, "fsrsWeights must default/normalize to 34");
+    assert(merged.settings.fsrsVersion === 7, "fsrsVersion must be 7");
+    assert(merged.settings.theme === "cream", `Legacy oxford theme must migrate to cream, got ${merged.settings.theme}`);
     assert(merged.settings.enableFuzz === false, "enableFuzz must merge LWW");
+    assert(merged.settings.enablePixelCursor === false, "enablePixelCursor must merge LWW");
+  });
+
+  run("Pixel theme migration maps legacy themes cleanly to new 6 pixel themes", () => {
+    assert(normalizeThemeId("fjord") === "tid", "fjord -> tid");
+    assert(normalizeThemeId("forest") === "tid", "forest -> tid");
+    assert(normalizeThemeId("midnight") === "cosmos", "midnight -> cosmos");
+    assert(normalizeThemeId("obsidian") === "cosmos", "obsidian -> cosmos");
+    assert(normalizeThemeId("sakura") === "sakura8bit", "sakura -> sakura8bit");
+    assert(normalizeThemeId("oxford") === "cream", "oxford -> cream");
+    assert(normalizeThemeId("arcade") === "arcade", "arcade preserved");
   });
 
   run("Keybinding rebind, speech scoring, and 30-day analytics work cleanly", () => {
@@ -227,11 +260,12 @@ export async function runLexiVaultSelfTests() {
     assert(exact.score >= 92 && exact.grade === "excellent", "Speech exact match failed");
     const now = Date.now();
     const analytics = computeAnalytics(
-      [{ id: "c_l", deckId: "d", word: "ephemeral", meaning: "phù du", deletedAt: null, fsrs: { ...createInitialFsrs(now), state: "review", stability: 3, difficulty: 7.4, lapses: 2, dueAt: now + 2 * MS_PER_DAY } }],
+      [{ id: "c_l", deckId: "d", word: "ephemeral", meaning: "phù du", deletedAt: null, fsrs: { ...createInitialFsrs(now), state: "review", stability: 3, shortTermStability: 1.8, difficulty: 7.4, lapses: 2, dueAt: now + 2 * MS_PER_DAY } }],
       [{ id: "l1", cardId: "c_l", rating: 1, reviewedAt: now }],
       now
     );
     assert(analytics.forecast30.length === 30 && analytics.difficultCards.length === 1, "Analytics check failed");
+    assert(typeof analytics.avgShortStability === "number", "avgShortStability missing");
   });
 
   // Async sync retry & deck rename LWW verification
@@ -297,18 +331,14 @@ export async function runLexiVaultSelfTests() {
     assert(merged.settings.autoPlayAudio === false, "Expected autoPlayAudio=false LWW merge");
   });
 
-  run("Radial burst FX triggerBurst executes safely for flip, page, and unlock presets", () => {
+  run("8-bit pixel burst FX & spring ODE solver run at zero-idle with compositor-only motion", () => {
+    const sp = solveSpringLinear(420, 28);
+    assert(sp.durationMs > 0 && sp.easing.startsWith("linear("), `Invalid spring curve: ${JSON.stringify(sp)}`);
     triggerBurst(240, 220, { preset: "flip", ring: true });
-    triggerBurst(240, 220, { preset: "page", ring: true });
+    triggerBurst(240, 220, { preset: "mascot", ring: true });
     triggerBurst(240, 220, { preset: "unlock", ring: true });
     const stats = getCanvasFrameStats();
     assert(typeof stats.isSleeping === "boolean" && typeof stats.framesDrawn === "number", "getCanvasFrameStats must return numeric metrics");
-  });
-
-  run("Animate UI spring ODE solver and Liquid Glass wrapper initialize cleanly", () => {
-    const sp = solveSpringLinear(400, 29);
-    assert(sp.durationMs > 0 && sp.easing.startsWith("linear("), `Invalid spring curve: ${JSON.stringify(sp)}`);
-    assert(typeof isLiquidGlassAvailable() === "boolean", "isLiquidGlassAvailable must return boolean");
   });
 
   run("Game SFX toggle and ArcadeController cleanup work safely", () => {
@@ -337,7 +367,7 @@ export async function runLexiVaultSelfTests() {
       word: "beta",
       meaning: "m2",
       flashcardSeenCount: 2,
-      fsrs: { ...createInitialFsrs(now - 2 * MS_PER_DAY), state: "review", stability: 2, dueAt: now - 1000, reps: 2 },
+      fsrs: { ...createInitialFsrs(now - 2 * MS_PER_DAY), state: "review", stability: 2, shortTermStability: 1.5, dueAt: now - 1000, reps: 2 },
       deletedAt: null,
     };
     assert(pickSrsCardFormat(freshCard, { enabledFormats: ["typing", "quiz"], prevFormat: "flashcard", turnIndex: 1 }) === "flashcard", "Unseen card must always use flashcard");
@@ -347,47 +377,6 @@ export async function runLexiVaultSelfTests() {
     assert(normalizeSrsFormats([]).length === 4, "Empty format list must fall back to all 4 formats");
     const q = buildStudyQueue([freshCard, seenCard], "mixed", { now });
     assert(q.length === 2 && q[0].id === "s2", "Mixed SRS queue must prioritize due review card before new card");
-  });
-
-  run("WebGL shader3d stats and pulse helpers execute safely", () => {
-    triggerShaderPulse(240, 220, 0.9);
-    setShader3DPaused(true);
-    setShader3DPaused(false);
-    const st = getShaderStats();
-    assert(typeof st.supported === "boolean" && typeof st.enabled === "boolean" && typeof st.framesDrawn === "number", "getShaderStats must return structured metrics");
-  });
-
-  run("liquid-glass-js Container, Button, and global glassControls work cleanly", () => {
-    assert(typeof window.Container === "function" && typeof window.Button === "function", "liquid-glass-js classes missing");
-    assert(window.glassControls && typeof window.glassControls.bevelWidth === "number", "window.glassControls missing crystal optical params");
-    assert(GLASS_PRESETS.crystal && GLASS_PRESETS.frosted && GLASS_PRESETS.thick && GLASS_PRESETS.minimal, "GLASS_PRESETS incomplete");
-    const prev = getGlassParams();
-    try {
-      const updated = updateGlassParams({
-        blurRadius: 7.5,
-        bevelWidth: 0.31,
-        chromaticAberration: 0.22,
-        specularIntensity: 1.15,
-        saturation: 1.45,
-      });
-      assert(Math.abs(updated.blurRadius - 7.5) < 0.001, "updateGlassParams blurRadius failed");
-      assert(Math.abs(updated.bevelWidth - 0.31) < 0.001, "updateGlassParams bevelWidth failed");
-      assert(Math.abs(updated.chromaticAberration - 0.22) < 0.001, "updateGlassParams chromaticAberration failed");
-      assert(Math.abs(updated.specularIntensity - 1.15) < 0.001, "updateGlassParams specularIntensity failed");
-      assert(Math.abs(updated.saturation - 1.45) < 0.001, "updateGlassParams saturation failed");
-    } finally {
-      updateGlassParams(prev);
-    }
-  });
-
-  run("Liquid Logo params, ShaderGradient presets, and R3F React 18/19 version matrix are valid", () => {
-    const lp = getLiquidLogoParams();
-    assert(lp.patternScale >= 1 && lp.liquid >= 0 && lp.speed >= 0, "Invalid liquid logo params");
-    assert(typeof getLiquidLogoStats().supported === "boolean", "getLiquidLogoStats missing supported");
-    const sg = resolveThemeGradientConfig("midnight", { preset: "sunset", type: "waterPlane" });
-    assert(sg.color1 === SHADER_GRADIENT_PRESETS.sunset.color1, "Preset color1 mismatch");
-    assert(R3F_COMPAT_MATRIX.react18.r3f.includes("^8") && R3F_COMPAT_MATRIX.react19.r3f.includes("^9"), "R3F compatibility pairing mismatch");
-    assert(R3F_COMPAT_MATRIX.active.react.startsWith("19.") && R3F_COMPAT_MATRIX.active.r3f.startsWith("9."), "Active React/R3F pairing mismatch");
   });
 
   const allPassed = results.every((r) => r.passed);

@@ -1,20 +1,13 @@
-const CACHE_NAME = "lexivault-shell-v13";
+const CACHE_NAME = "lexivault-shell-v17";
 const SHELL_ASSETS = [
   "./",
   "./index.html",
   "./css/themes.css",
   "./css/main.css",
-  "./vendor/liquid-glass-js/glass.css",
-  "./vendor/liquid-glass-js/container.js",
-  "./vendor/liquid-glass-js/button.js",
-  "./js/glass.js",
   "./js/motion.js",
   "./js/app.js",
   "./js/scene3d.js",
-  "./js/shader3d.js",
-  "./js/shader_gradient.js",
-  "./js/liquid_logo.js",
-  "./js/r3f_studio.js",
+  "./js/hero_cat.js",
   "./js/fsrs.js",
   "./js/fsrs_optimizer.js",
   "./js/storage.js",
@@ -28,6 +21,17 @@ const SHELL_ASSETS = [
   "./js/speech.js",
   "./js/stats.js",
   "./js/selftest.js",
+  "./img/logo-app.webp",
+  "./img/mascots/mascot-cat-hero.webp",
+  "./img/mascots/mascot-cat-hero-sheet.webp",
+  "./img/mascots/mascot-srs.webp",
+  "./img/mascots/mascot-decks.webp",
+  "./img/mascots/mascot-import.webp",
+  "./img/mascots/mascot-stats.webp",
+  "./img/mascots/mascot-arcade.webp",
+  "./cursor/tid-arrow.svg",
+  "./cursor/tid-hand.svg",
+  "./cursor/tid-text.svg",
   "./icon.svg",
   "./icon-192.png",
   "./icon-512.png",
@@ -61,7 +65,7 @@ self.addEventListener("fetch", (event) => {
   if (url.pathname.startsWith("/api/")) return;
   if (url.searchParams.get("selftest") === "1") return;
 
-  // Network-first so updates show immediately online; falls back to cache when offline or waking Render
+  // Network-first so updates show immediately online; falls back to cache offline
   event.respondWith(
     fetch(req)
       .then((resp) => {

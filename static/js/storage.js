@@ -5,7 +5,7 @@
 
 import {
   createInitialFsrs,
-  FSRS6_DEFAULT_WEIGHTS,
+  FSRS7_DEFAULT_WEIGHTS,
   LEARNING_STEPS_MIN,
   nextLocalMidnight,
   normalizeSrsFormats,
@@ -41,15 +41,35 @@ function hasEnrichValue(v) {
   return Boolean(v);
 }
 
+const VALID_PIXEL_THEMES = new Set([
+  "tid",
+  "sky8bit",
+  "cream",
+  "sakura8bit",
+  "cosmos",
+  "arcade",
+]);
+
+export function normalizeThemeId(themeId) {
+  if (VALID_PIXEL_THEMES.has(themeId)) return themeId;
+  if (themeId === "midnight" || themeId === "obsidian") return "cosmos";
+  if (themeId === "sakura") return "sakura8bit";
+  if (themeId === "oxford") return "cream";
+  return "tid";
+}
+
 export function defaultSettings() {
   return {
-    theme: "fjord",
+    theme: "tid",
+    enablePixelCursor: true,
+    enablePixelBursts: true,
     audioAccent: "us",
     audioVolume: 0.9,
     autoPlayAudio: true,
     desiredRetention: 0.9,
     dailyNewLimit: 30,
-    fsrsWeights: [...FSRS6_DEFAULT_WEIGHTS],
+    fsrsVersion: 7,
+    fsrsWeights: [...FSRS7_DEFAULT_WEIGHTS],
     fsrsOptimizedAt: 0,
     fsrsMetrics: null,
     enableFuzz: true,
@@ -58,47 +78,6 @@ export function defaultSettings() {
     maxInterval: 36500,
     keybindings: { ...DEFAULT_KEYBINDINGS },
     srsReviewFormats: [...SRS_REVIEW_FORMATS],
-    enableShader3d: true,
-    shaderGradient: {
-      preset: "auto",
-      type: "waterPlane",
-      color1: "",
-      color2: "",
-      color3: "",
-      uSpeed: 0.28,
-      uStrength: 2.6,
-      uDensity: 1.3,
-      uFrequency: 4.5,
-      cDistance: 3.4,
-      cPolarAngle: 115,
-    },
-    liquidLogo: {
-      patternScale: 2,
-      refraction: 0.015,
-      edge: 0.4,
-      patternBlur: 0.005,
-      liquid: 0.07,
-      speed: 0.3,
-    },
-    glassParams: {
-      enabled: true,
-      preset: "crystal",
-      edgeIntensity: 0.028,
-      rimIntensity: 0.085,
-      baseIntensity: 0.015,
-      edgeDistance: 0.14,
-      rimDistance: 0.65,
-      baseDistance: 0.1,
-      cornerBoost: 0.028,
-      rippleEffect: 0.08,
-      blurRadius: 3.2,
-      tintOpacity: 0.08,
-      bevelWidth: 0.24,
-      chromaticAberration: 0.14,
-      specularIntensity: 1.0,
-      saturation: 1.38,
-      warp: false,
-    },
     highScores: { rain: 0, match: 0, scramble: 0 },
     updatedAt: 0,
   };
@@ -189,31 +168,23 @@ export function mergeSnapshots(a, b) {
     ...defaultSettings(),
     ...loserSet,
     ...winnerSet,
+    theme: normalizeThemeId(winnerSet.theme ?? loserSet.theme),
+    enablePixelCursor: (winnerSet.enablePixelCursor ?? loserSet.enablePixelCursor) !== false,
+    enablePixelBursts: (winnerSet.enablePixelBursts ?? loserSet.enablePixelBursts) !== false,
     audioVolume,
     autoPlayAudio: (winnerSet.autoPlayAudio ?? loserSet.autoPlayAudio) !== false,
+    fsrsVersion: 7,
     fsrsWeights: normalizeWeights(winnerSet.fsrsWeights || loserSet.fsrsWeights),
     learningSteps: normalizeSteps(winnerSet.learningSteps || loserSet.learningSteps, LEARNING_STEPS_MIN),
     relearningSteps: normalizeSteps(winnerSet.relearningSteps || loserSet.relearningSteps, RELEARNING_STEPS_MIN),
     keybindings: normalizeKeybindings(winnerSet.keybindings || loserSet.keybindings),
     srsReviewFormats: normalizeSrsFormats(winnerSet.srsReviewFormats ?? loserSet.srsReviewFormats),
-    enableShader3d: (winnerSet.enableShader3d ?? loserSet.enableShader3d) !== false,
-    shaderGradient: {
-      ...defaultSettings().shaderGradient,
-      ...(loserSet.shaderGradient && typeof loserSet.shaderGradient === "object" ? loserSet.shaderGradient : {}),
-      ...(winnerSet.shaderGradient && typeof winnerSet.shaderGradient === "object" ? winnerSet.shaderGradient : {}),
-    },
-    liquidLogo: {
-      ...defaultSettings().liquidLogo,
-      ...(loserSet.liquidLogo && typeof loserSet.liquidLogo === "object" ? loserSet.liquidLogo : {}),
-      ...(winnerSet.liquidLogo && typeof winnerSet.liquidLogo === "object" ? winnerSet.liquidLogo : {}),
-    },
-    glassParams: {
-      ...defaultSettings().glassParams,
-      ...(loserSet.glassParams && typeof loserSet.glassParams === "object" ? loserSet.glassParams : {}),
-      ...(winnerSet.glassParams && typeof winnerSet.glassParams === "object" ? winnerSet.glassParams : {}),
-    },
     highScores,
   };
+  delete settings.shaderGradient;
+  delete settings.liquidLogo;
+  delete settings.glassParams;
+  delete settings.enableShader3d;
 
   return {
     schemaVersion: 1,

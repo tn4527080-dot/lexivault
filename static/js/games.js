@@ -854,7 +854,7 @@ export class ArcadeController {
 
     const tick = (ts) => {
       if (ended) return;
-      const dt = Math.min(0.05, Math.max(0.001, (ts - lastTs) / 1000));
+      const dt = Math.min(0.05, Math.max(0.0005, (ts - lastTs) / 1000));
       lastTs = ts;
       const w = viewW;
       const h = viewH;

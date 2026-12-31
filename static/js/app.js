@@ -1,13 +1,13 @@
 /**
- * LexiVault v2 Main Application Controller.
- * Connects FSRS-4.5, Flashcard, Typing Recall, Dictation, 4-Choice Quiz,
+ * LexiVault Main Application Controller — TID Pixel Aesthetic + Official FSRS-7 (34 Params) + 120 FPS.
+ * Connects FSRS-7 Dual-Stability SRS, Flashcard, Typing Recall, Dictation, 4-Choice Quiz,
  * Speech Pronunciation Studio, 30-Day Analytics + Leech Deck, Import Enrichment, Sync & Arcade.
  */
 
 import {
   buildDueCountsByDay,
   buildStudyQueue,
-  FSRS6_DEFAULT_WEIGHTS,
+  FSRS7_DEFAULT_WEIGHTS,
   getDeckProgress,
   isCardBuried,
   isCardSuspended,
@@ -41,6 +41,7 @@ import {
   getReviewLogs,
   getSettings,
   initStorage,
+  normalizeThemeId,
   replaceWithSnapshot,
   restoreCardAndRemoveLog,
   saveCard,
@@ -70,68 +71,23 @@ import {
 import {
   getCanvasFrameStats,
   initAmbient3DScene,
-  initInteractive3DTilt,
   refreshAmbientTheme,
+  setPixelBurstsEnabled,
   triggerBurst,
 } from "./scene3d.js";
-import {
-  getShaderStats,
-  initShader3D,
-  refreshShaderTheme,
-  setShader3DEnabled,
-  setShader3DPaused,
-  triggerShaderPulse,
-} from "./shader3d.js";
-import {
-  DEFAULT_SHADER_GRADIENT_CONFIG,
-  getShaderGradientConfig,
-  getShaderGradientStats,
-  initShaderGradient,
-  refreshShaderGradientTheme,
-  resolveThemeGradientConfig,
-  setShaderGradientEnabled,
-  setShaderGradientPaused,
-  SHADER_GRADIENT_PRESETS,
-  updateShaderGradientConfig,
-} from "./shader_gradient.js";
-import {
-  DEFAULT_LIQUID_LOGO_PARAMS,
-  getLiquidLogoParams,
-  getLiquidLogoStats,
-  initBrandLiquidLogo,
-  LIQUID_LOGO_PARAM_SPECS,
-  mountLiquidLogoCanvas,
-  setLiquidLogoPaused,
-  updateLiquidLogoParams,
-} from "./liquid_logo.js";
-import { mountR3FStudio, R3F_COMPAT_MATRIX } from "./r3f_studio.js";
-import {
-  applyLiquidGlass,
-  createCrystalMockupPreview,
-  DEFAULT_GLASS_PARAMS,
-  destroyGlass,
-  destroyGlassTree,
-  getActiveGlassCount,
-  getGlassParams,
-  GLASS_PRESETS,
-  randomizeGlassParams,
-  refreshAllGlass,
-  refreshGlassSnapshot,
-  setGlassEnabled,
-  updateGlassParams,
-} from "./glass.js";
+import { mountHeroCatStage } from "./hero_cat.js";
 import {
   animateCardFollowThrough,
   animateDialogClose,
   animateDialogOpen,
-  animatePopoverClose,
-  animatePopoverOpen,
+  animateMascotHop,
   animateToastEnter,
   animateToastExit,
   initMotionTokens,
   runPageTransition,
   runThemeIrisTransition,
 } from "./motion.js";
+import { playTileClickSfx } from "./game_sfx.js";
 import {
   enrichWordsBatched,
   guessColumnMapping,
@@ -162,13 +118,83 @@ import {
 import { computeAnalytics } from "./stats.js";
 
 const THEMES = [
-  { id: "fjord", name: "Sương Bắc Âu", swatch: "radial-gradient(#c6d2e1 1px, #edf2f7 1px)" },
-  { id: "forest", name: "Rừng Thông Tĩnh", swatch: "repeating-linear-gradient(-45deg, #d5eae0 0 2px, #ebf2ed 2px 10px)" },
-  { id: "midnight", name: "Đêm Tĩnh Lặng", swatch: "linear-gradient(135deg, #0d1520, #163350)" },
-  { id: "oxford", name: "Thư Viện Cổ Điển", swatch: "repeating-linear-gradient(#f5efe6 0 9px, #e3cfd2 9px 10px)" },
-  { id: "sakura", name: "Sớm Hoa Anh Đào", swatch: "linear-gradient(135deg, #f9f0f3, #f3cdd8)" },
-  { id: "obsidian", name: "Than Chì Tối Giản", swatch: "linear-gradient(135deg, #141417, #3a2c19)" },
+  {
+    id: "tid",
+    name: "Sân Cỏ TID",
+    themeColor: "#6a8042",
+    swatch:
+      "linear-gradient(90deg, rgba(255,255,255,0.25) 1px, transparent 1px), linear-gradient(rgba(255,255,255,0.25) 1px, transparent 1px), #6a8042",
+  },
+  {
+    id: "sky8bit",
+    name: "Bầu Trời 8-Bit",
+    themeColor: "#2b8be6",
+    swatch:
+      "linear-gradient(90deg, rgba(255,255,255,0.26) 1px, transparent 1px), linear-gradient(rgba(255,255,255,0.26) 1px, transparent 1px), #2b8be6",
+  },
+  {
+    id: "cream",
+    name: "Vở Ô Ly Kem",
+    themeColor: "#2f6f4e",
+    swatch:
+      "linear-gradient(90deg, rgba(164,118,60,0.24) 1px, transparent 1px), linear-gradient(rgba(164,118,60,0.24) 1px, transparent 1px), #fdf8ee",
+  },
+  {
+    id: "sakura8bit",
+    name: "Hoa Đào Pixel",
+    themeColor: "#d9487d",
+    swatch:
+      "linear-gradient(90deg, rgba(255,255,255,0.26) 1px, transparent 1px), linear-gradient(rgba(255,255,255,0.26) 1px, transparent 1px), #d9487d",
+  },
+  {
+    id: "cosmos",
+    name: "Vũ Trụ Đêm",
+    themeColor: "#1b2355",
+    swatch:
+      "linear-gradient(90deg, rgba(125,211,252,0.2) 1px, transparent 1px), linear-gradient(rgba(125,211,252,0.2) 1px, transparent 1px), #1b2355",
+  },
+  {
+    id: "arcade",
+    name: "Mực Đen CRT",
+    themeColor: "#11131a",
+    swatch:
+      "linear-gradient(90deg, rgba(74,222,128,0.22) 1px, transparent 1px), linear-gradient(rgba(74,222,128,0.22) 1px, transparent 1px), #11131a",
+  },
 ];
+
+const MASCOT_QUOTES = {
+  cat: [
+    "Meow! Bấm mình xem 4 bước học!",
+    "FSRS-7 siêu chuẩn 34 tham số!",
+    "Chơi cuộn len xong ôn 15 phút nhé!",
+  ],
+  srs: [
+    "Ôn đúng lúc sắp quên!",
+    "Dual-Stability S_long + S_short!",
+    "Sẵn sàng bứt phá trí nhớ!",
+  ],
+  decks: [
+    "Lật 1 lượt mở khóa Điền từ!",
+    "Bấm nghe Oxford để nhớ sâu!",
+    "Chọn bộ từ yêu thích nhé!",
+  ],
+  import: [
+    "Thả file .xlsx/.csv vào đây!",
+    "Tự tra phát âm Oxford & ảnh!",
+    "Thêm thẳng vào bộ thẻ cũ!",
+  ],
+  stats: [
+    "34 tham số FSRS-7 cá nhân hóa!",
+    "Dự báo lịch ôn 30 ngày tới!",
+    "Gom từ hay quên ôn tập trung!",
+  ],
+  arcade: [
+    "120 FPS mượt mà cực đã!",
+    "Gõ nhanh bắn thiên thạch nào!",
+    "Phá đảo kỷ lục Lật thẻ 3D!",
+  ],
+};
+const mascotQuoteCursor = {};
 
 const RATING_META = [
   { value: RATING.AGAIN, label: "Học lại", kbKey: "rateAgain" },
@@ -200,13 +226,9 @@ function showToast(message, kind = "info") {
   el.className = `toast ${kind === "error" ? "is-error" : kind === "success" ? "is-success" : ""}`;
   el.textContent = message;
   wrap.appendChild(el);
-  if (kind === "info") {
-    applyLiquidGlass(el, "toast");
-  }
   animateToastEnter(el);
   setTimeout(async () => {
     await animateToastExit(el);
-    destroyGlass(el);
     el.remove();
   }, 3400);
 }
@@ -219,11 +241,9 @@ let pendingImportTargetDeckId = "";
 let arcade = null;
 let lastNonZeroVolume = 0.9;
 let modalSessionId = 0;
-let modalR3F = null;
-let studioState = { model: "card", lighting: "studio", autoRotate: true };
-let modalGlassPreview = null;
-let modalLogoCtrl = null;
 let settingsSyncSubtab = "server";
+let studyCoachMsg = "Lật thẻ để kiểm tra trí nhớ nhé!";
+let activeHeroCatCtrl = null;
 
 const NAV_ORDER = { decks: 0, import: 1, stats: 2, arcade: 3 };
 const VIEW_ELEMENT_IDS = {
@@ -290,12 +310,10 @@ function burstFromElement(el, preset = "flip", ring = true) {
       const cx = r.left + r.width / 2;
       const cy = r.top + r.height / 2;
       triggerBurst(cx, cy, { preset, ring });
-      triggerShaderPulse(cx, cy, preset === "unlock" ? 1.35 : 0.85);
       return;
     }
   }
   triggerBurst(window.innerWidth / 2, window.innerHeight * 0.42, { preset, ring });
-  triggerShaderPulse(window.innerWidth / 2, window.innerHeight * 0.42, 0.85);
 }
 
 function animateCardExitThen(exitClass, callback) {
@@ -333,30 +351,126 @@ function getFsrsOpts(applyFuzz = false) {
 }
 
 function applyTheme(themeId) {
-  const valid = THEMES.some((t) => t.id === themeId) ? themeId : "fjord";
+  const valid = normalizeThemeId(themeId);
   document.documentElement.dataset.theme = valid;
-  renderThemePopover();
+  const themeObj = THEMES.find((t) => t.id === valid);
+  const metaTheme = document.querySelector('meta[name="theme-color"]');
+  if (metaTheme && themeObj?.themeColor) {
+    metaTheme.setAttribute("content", themeObj.themeColor);
+  }
   refreshAmbientTheme();
-  refreshShaderTheme();
-  refreshShaderGradientTheme();
-  setTimeout(() => refreshGlassSnapshot(), 140);
 }
 
-function renderThemePopover() {
-  const grid = document.getElementById("themeGrid");
-  if (!grid) return;
+function bindInteractiveMascots(rootEl) {
+  if (!rootEl) return;
+  rootEl.querySelectorAll(".mascot-actor[data-mascot]").forEach((btn) => {
+    if (btn.dataset.mascotBound === "1") return;
+    btn.dataset.mascotBound = "1";
+    btn.addEventListener("click", () => {
+      const kind = btn.dataset.mascot || "cat";
+      const action = btn.dataset.mascotAction || "";
+      const visual = btn.querySelector(".mascot-circle, .hero-cat-canvas, .mascot-sun-img") || btn;
+      if (kind === "cat") {
+        activeHeroCatCtrl?.boostPlay();
+      }
+      animateMascotHop(visual);
+      playTileClickSfx(true);
+      burstFromElement(visual, "mascot", true);
+
+      const quotes = MASCOT_QUOTES[kind] || MASCOT_QUOTES.cat;
+      const nextIdx = ((mascotQuoteCursor[kind] || 0) + 1) % quotes.length;
+      mascotQuoteCursor[kind] = nextIdx;
+      const bubble = btn.querySelector(".mascot-bubble");
+      if (bubble) {
+        bubble.textContent = quotes[nextIdx];
+        btn.classList.add("is-talking");
+        clearTimeout(btn._talkTimer);
+        btn._talkTimer = setTimeout(() => btn.classList.remove("is-talking"), 2200);
+      }
+
+      if (action === "guide") {
+        openQuickGuideModal();
+      } else if (action === "srs") {
+        const cards = getCards();
+        if (cards.length > 0) startStudySession("__all__", "mixed", false);
+        else showToast("Hãy tạo hoặc nhập từ vựng trước khi ôn SRS nhé!", "info");
+      } else if (action === "decks") {
+        const grid = document.getElementById("decksGrid");
+        if (grid) grid.scrollIntoView({ behavior: prefersReducedMotion() ? "auto" : "smooth", block: "start" });
+      } else if (action === "import") {
+        switchView("import");
+      } else if (action === "stats") {
+        switchView("stats");
+      } else if (action === "arcade") {
+        switchView("arcade");
+      }
+    });
+  });
+}
+
+function openQuickGuideModal() {
+  openModal(`
+    <div class="modal-head">
+      <div class="row-inline" style="gap:10px">
+        <img src="./img/mascots/mascot-cat-hero.webp" alt="Mèo vàng LexiVault" width="54" height="44" style="display:block;object-fit:contain;image-rendering:pixelated" />
+        <div>
+          <h2>4 bước chinh phục từ vựng chuẩn FSRS-7</h2>
+          <div style="font-size:12.5px;color:var(--muted)">Thuật toán Dual-Stability 34 tham số thế hệ mới nhất</div>
+        </div>
+      </div>
+      <button type="button" class="btn btn-sm" id="closeModalBtn">Đóng</button>
+    </div>
+
+    <div class="guide-steps-grid">
+      <div class="guide-step-card">
+        <span class="guide-step-num">01</span>
+        <strong>Nhập bộ từ siêu tốc</strong>
+        <p style="margin:0;font-size:13px;color:var(--muted)">Kéo thả file <code>.xlsx/.csv</code> hoặc dán danh sách — tự tra phát âm chuẩn Oxford/Cambridge, IPA, định nghĩa &amp; ảnh.</p>
+      </div>
+      <div class="guide-step-card">
+        <span class="guide-step-num">02</span>
+        <strong>Lật Flashcard mở khóa Điền từ</strong>
+        <p style="margin:0;font-size:13px;color:var(--muted)">Lướt 1 lượt Flashcard để làm quen mặt chữ và phát âm. Xong 1 lượt là tự động mở khóa chế độ Điền từ.</p>
+      </div>
+      <div class="guide-step-card">
+        <span class="guide-step-num">03</span>
+        <strong>Ôn tập FSRS-7 (34 tham số)</strong>
+        <p style="margin:0;font-size:13px;color:var(--muted)">Trộn tự động Lật thẻ, Điền từ, Nghe chép, Trắc nghiệm. Theo dõi đồng thời trí nhớ dài hạn <code>S_long</code> &amp; ngắn hạn <code>S_short</code>.</p>
+      </div>
+      <div class="guide-step-card">
+        <span class="guide-step-num">04</span>
+        <strong>Chơi Arcade 120 FPS &amp; Tối ưu</strong>
+        <p style="margin:0;font-size:13px;color:var(--muted)">Giải trí với 3 game tốc độ cao, gom từ hay quên vào bộ riêng và chạy <strong>FSRS-7 Optimizer</strong> để cá nhân hóa lịch ôn.</p>
+      </div>
+    </div>
+
+    <div class="row-inline" style="justify-content:flex-end;margin-top:16px">
+      <button type="button" class="btn btn-yellow" id="guideGoImportBtn">Nhập bộ từ ngay</button>
+      <button type="button" class="btn btn-arcade" id="guideStartSrsBtn">▶ BẮT ĐẦU ÔN SRS</button>
+    </div>
+  `);
+  document.getElementById("closeModalBtn")?.addEventListener("click", closeModal);
+  document.getElementById("guideGoImportBtn")?.addEventListener("click", () => {
+    closeModal();
+    switchView("import");
+  });
+  document.getElementById("guideStartSrsBtn")?.addEventListener("click", () => {
+    closeModal();
+    if (getCards().length > 0) startStudySession("__all__", "mixed", false);
+    else switchView("import");
+  });
 }
 
 function switchView(view) {
   const prevView = activeView;
   activeView = view;
   stopActiveRecognition();
-  if (view !== "arcade") {
-    if (arcade) arcade.destroy();
-    setShader3DPaused(false);
-    setShaderGradientPaused(false);
-    setLiquidLogoPaused(false);
-    window.Container?.setLiveSyncPaused?.(false);
+  if (view !== "decks" && activeHeroCatCtrl) {
+    activeHeroCatCtrl.destroy();
+    activeHeroCatCtrl = null;
+  }
+  if (view !== "arcade" && arcade) {
+    arcade.destroy();
   }
 
   const applyViewSwap = () => {
@@ -404,7 +518,6 @@ function switchView(view) {
       preset: "page",
       ring: true,
     });
-    triggerShaderPulse(px, py, 0.9);
   }
 }
 
@@ -474,46 +587,152 @@ function renderBentoDashboard(decks, allCards, logs) {
   const prog = getDeckProgress(allCards);
   const analytics = computeAnalytics(allCards, logs);
   const streak = computeStreak(logs);
+  const hs = getSettings().highScores || { rain: 0, match: 0, scramble: 0 };
+  const bestGameScore = Math.max(hs.rain || 0, hs.match || 0, hs.scramble || 0);
 
-  // Pick deck with highest due cards for quick start CTA
-  let bestDeckId = null;
-  let bestDue = -1;
-  for (const d of decks) {
-    const dp = getDeckProgress(allCards.filter((c) => c.deckId === d.id));
-    if (dp.total > 0 && dp.dueTotal > bestDue) {
-      bestDue = dp.dueTotal;
-      bestDeckId = d.id;
+  const heroHost = document.getElementById("tidHeroStage");
+  if (heroHost) {
+    if (activeHeroCatCtrl) {
+      activeHeroCatCtrl.destroy();
+      activeHeroCatCtrl = null;
     }
+    heroHost.innerHTML = `
+      <section class="tid-hero" aria-label="Giới thiệu LexiVault FSRS-7">
+        <span class="pixel-block-deco is-a" aria-hidden="true"></span>
+        <span class="pixel-block-deco is-b" aria-hidden="true"></span>
+        <div>
+          <span class="tid-hero-kicker">FSRS-7 • 34 THAM SỐ • 120 FPS</span>
+          <h1 class="tid-hero-title">
+            Chinh phục<br />
+            <span class="tid-hero-sweep">Từ vựng Tiếng Anh<span class="tid-cursor-blink" aria-hidden="true"></span></span>
+          </h1>
+          <p class="tid-hero-sub">
+            Lật thẻ, Điền từ, Nghe chép, Trắc nghiệm &amp; Game Arcade 120 FPS — tối ưu hóa lịch ôn bằng thuật toán Dual-Stability FSRS-7 mới nhất.
+          </p>
+          <div class="tid-hero-actions">
+            <button type="button" class="btn btn-arcade" id="heroStartSrsBtn" ${prog.total === 0 ? "disabled" : ""}>
+              ▶ BẮT ĐẦU ÔN SRS (${prog.dueTotal})
+            </button>
+            <button type="button" class="btn btn-yellow" id="heroOpenGuideBtn">
+              4 bước học <span class="tid-hero-cta-arrow" aria-hidden="true">→</span>
+            </button>
+          </div>
+        </div>
+
+        <div class="tid-hero-mascot-col">
+          <button
+            type="button"
+            class="mascot-actor mascot-cat-btn"
+            data-mascot="cat"
+            data-mascot-action="guide"
+            aria-label="Mèo vàng pixel chơi cuộn len — Xem hướng dẫn 4 bước học"
+          >
+            <span class="mascot-bubble">Meow! Bấm mình xem 4 bước học!</span>
+            <canvas
+              id="heroCatCanvas"
+              class="hero-cat-canvas"
+              width="320"
+              height="260"
+            ></canvas>
+          </button>
+        </div>
+      </section>
+    `;
+    const heroCatCanvas = heroHost.querySelector("#heroCatCanvas");
+    if (heroCatCanvas) {
+      activeHeroCatCtrl = mountHeroCatStage(heroCatCanvas);
+    }
+    heroHost.querySelector("#heroStartSrsBtn")?.addEventListener("click", () => {
+      if (prog.total > 0) startStudySession("__all__", "mixed", false);
+    });
+    heroHost.querySelector("#heroOpenGuideBtn")?.addEventListener("click", openQuickGuideModal);
+  }
+
+  const skillHost = document.getElementById("tidSkillStrip");
+  if (skillHost) {
+    skillHost.innerHTML = `
+      <div class="tid-skill-strip" role="navigation" aria-label="Lối tắt các kỹ năng">
+        <button type="button" class="tid-skill-item mascot-actor" data-mascot="srs" data-mascot-action="srs">
+          <span class="mascot-bubble">Ôn đúng lúc sắp quên!</span>
+          <span class="mascot-circle is-blue">
+            <img src="./img/mascots/mascot-srs.webp" alt="Ôn SRS FSRS-7" width="88" height="88" decoding="async" />
+          </span>
+          <span class="tid-skill-title">Ôn SRS FSRS-7</span>
+          <span class="tid-skill-sub">Trộn 4 dạng bài</span>
+          <span class="tid-skill-meta">${prog.dueTotal} đến hạn</span>
+        </button>
+
+        <button type="button" class="tid-skill-item mascot-actor" data-mascot="decks" data-mascot-action="decks">
+          <span class="mascot-bubble">Lật 1 lượt mở Điền từ!</span>
+          <span class="mascot-circle is-green">
+            <img src="./img/mascots/mascot-decks.webp" alt="Bộ thẻ từ vựng" width="88" height="88" decoding="async" />
+          </span>
+          <span class="tid-skill-title">Kho Bộ Thẻ</span>
+          <span class="tid-skill-sub">Flashcard &amp; Điền từ</span>
+          <span class="tid-skill-meta">${decks.length} bộ · ${prog.total} từ</span>
+        </button>
+
+        <button type="button" class="tid-skill-item mascot-actor" data-mascot="import" data-mascot-action="import">
+          <span class="mascot-bubble">Thả file vào đây nhé!</span>
+          <span class="mascot-circle is-pink">
+            <img src="./img/mascots/mascot-import.webp" alt="Nhập file từ vựng" width="88" height="88" decoding="async" />
+          </span>
+          <span class="tid-skill-title">Nhập Từ File</span>
+          <span class="tid-skill-sub">Tự tra Oxford &amp; ảnh</span>
+          <span class="tid-skill-meta">.xlsx / .csv</span>
+        </button>
+
+        <button type="button" class="tid-skill-item mascot-actor" data-mascot="stats" data-mascot-action="stats">
+          <span class="mascot-bubble">34 tham số FSRS-7!</span>
+          <span class="mascot-circle is-purple">
+            <img src="./img/mascots/mascot-stats.webp" alt="Thống kê FSRS-7" width="88" height="88" decoding="async" />
+          </span>
+          <span class="tid-skill-title">Thống Kê</span>
+          <span class="tid-skill-sub">Tối ưu cá nhân hóa</span>
+          <span class="tid-skill-meta">${analytics.trueRetention}% nhớ</span>
+        </button>
+
+        <button type="button" class="tid-skill-item mascot-actor" data-mascot="arcade" data-mascot-action="arcade">
+          <span class="mascot-bubble">120 FPS mượt cực đã!</span>
+          <span class="mascot-circle is-gold">
+            <img src="./img/mascots/mascot-arcade.webp" alt="Giải trí Arcade" width="88" height="88" decoding="async" />
+          </span>
+          <span class="tid-skill-title">Phòng Game</span>
+          <span class="tid-skill-sub">3 game 120 FPS</span>
+          <span class="tid-skill-meta">Kỷ lục ${bestGameScore}</span>
+        </button>
+      </div>
+    `;
   }
 
   document.getElementById("statsStrip").innerHTML = `
-    <div class="bento-tile bento-hero stagger-in" style="--stagger-i:0">
+    <div class="bento-tile is-navy stagger-in" style="--stagger-i:0">
       <div class="bento-hero-top">
         <div>
-          <div class="stat-label">${icon("target", 15)} Hôm nay</div>
-          <div class="stat-value" style="margin-top:4px">${prog.dueTotal} <span style="font-family:var(--font-sans);font-size:15px;font-weight:500;color:var(--muted)">/ ${prog.total}</span></div>
+          <div class="stat-label">${icon("target", 15)} Hôm nay học gì</div>
+          <div class="stat-value" style="margin-top:4px">${prog.dueTotal} <span style="font-family:var(--font-sans);font-size:15px;font-weight:600;opacity:0.78">/ ${prog.total}</span></div>
         </div>
-        <button type="button" class="btn btn-primary" id="heroQuickStudyBtn" ${prog.total === 0 ? "disabled" : ""}>
-          ${icon("sparkles", 15)} Ôn tập SRS
+        <button type="button" class="btn btn-yellow btn-sm" id="heroQuickStudyBtn" ${prog.total === 0 ? "disabled" : ""}>
+          ${icon("sparkles", 14)} Ôn ngay
         </button>
       </div>
       ${buildMaturityBarHtml(analytics)}
     </div>
 
-    <div class="bento-tile stagger-in" style="--stagger-i:1">
-      <div class="stat-label">${icon("checkCircle", 15)} Tỉ lệ nhớ</div>
+    <div class="bento-tile is-sky stagger-in" style="--stagger-i:1">
+      <div class="stat-label">${icon("checkCircle", 15)} Tỉ lệ nhớ FSRS-7</div>
       <div class="stat-value">${analytics.trueRetention}%</div>
-      <div class="stat-label">${analytics.totalReviews} lượt</div>
+      <div class="stat-label">${analytics.totalReviews} lượt · S_long ${analytics.avgStability}d</div>
     </div>
 
-    <div class="bento-tile stagger-in" style="--stagger-i:2">
+    <div class="bento-tile is-pink stagger-in" style="--stagger-i:2">
       <div class="stat-label">${icon("flame", 15)} Chuỗi ngày</div>
-      <div class="stat-value">${streak} <span style="font-family:var(--font-sans);font-size:14px;font-weight:500;color:var(--muted)">ngày</span></div>
-      <div class="stat-label">${analytics.difficultCards.length} từ khó</div>
+      <div class="stat-value">${streak} <span style="font-family:var(--font-sans);font-size:15px;font-weight:700">ngày</span></div>
+      <div class="stat-label">${analytics.difficultCards.length} từ hay quên</div>
     </div>
 
-    <div class="bento-tile stagger-in" style="--stagger-i:3">
-      <div class="stat-label">${icon("chart", 15)} 28 ngày</div>
+    <div class="bento-tile is-yellow stagger-in" style="--stagger-i:3">
+      <div class="stat-label">${icon("chart", 15)} Nhịp độ 28 ngày</div>
       <div class="heatmap-grid">${buildHeatmapCellsHtml(logs)}</div>
     </div>
   `;
@@ -521,11 +740,10 @@ function renderBentoDashboard(decks, allCards, logs) {
   document.getElementById("heroQuickStudyBtn")?.addEventListener("click", () => {
     if (prog.total > 0) startStudySession("__all__", "mixed", false);
   });
+  bindInteractiveMascots(document.getElementById("viewDecks"));
 }
 
 function renderDashboard() {
-  const viewEl = document.getElementById("viewDecks");
-  destroyGlassTree(viewEl);
   const decks = getDecks();
   const allCards = getCards();
   const logs = getReviewLogs();
@@ -533,7 +751,7 @@ function renderDashboard() {
 
   const grid = document.getElementById("decksGrid");
   if (!decks.length) {
-    grid.innerHTML = `<div class="empty-state" style="grid-column:1/-1">Chưa có bộ từ nào. Hãy bấm <strong>Tạo bộ từ mới</strong> hoặc <strong>Nhập file từ vựng</strong> để bắt đầu.</div>`;
+    grid.innerHTML = `<div class="empty-state" style="grid-column:1/-1">Chưa có bộ từ nào. Hãy bấm <strong>Tạo bộ</strong> hoặc <strong>Nhập file</strong> để bắt đầu.</div>`;
     return;
   }
 
@@ -582,7 +800,7 @@ function renderDashboard() {
                     ${icon("cards", 15)} Học Flashcard
                   </button>`
             }
-            <button type="button" class="btn ${p.isTypingUnlocked ? "btn-soft" : ""}" data-start-typing="${escapeHtml(deck.id)}" ${!p.isTypingUnlocked ? `disabled title="${escapeHtml(lockTitle)}"` : ""}>
+            <button type="button" class="btn ${p.isTypingUnlocked ? "btn-yellow" : ""}" data-start-typing="${escapeHtml(deck.id)}" ${!p.isTypingUnlocked ? `disabled title="${escapeHtml(lockTitle)}"` : ""}>
               ${icon(p.isTypingUnlocked ? "penLine" : "lock", 15)} Điền từ
             </button>
           </div>
@@ -665,13 +883,6 @@ function renderDashboard() {
       }
     });
   });
-
-  requestAnimationFrame(() => {
-    document
-      .getElementById("viewDecks")
-      ?.querySelectorAll(".bento-tile, .deck-card")
-      .forEach((el) => el.classList.add("lg-surface"));
-  });
 }
 
 /* ==================== ANALYTICS / STATS VIEW ==================== */
@@ -709,32 +920,42 @@ function renderStatsView() {
   const isPersonalized = Boolean(s.fsrsOptimizedAt);
 
   root.innerHTML = `
-    <div class="section-head">
-      <div>
-        <h1 class="page-title">Thống kê</h1>
+    <div class="tid-page-banner is-purple">
+      <div class="tid-banner-copy">
+        <span class="pixel-tag-pill">DUAL-STABILITY • 34 THAM SỐ</span>
+        <h1 class="tid-banner-title">Thống kê trí nhớ FSRS-7</h1>
+        <p class="tid-banner-sub">Theo dõi trí nhớ dài hạn S_long, ngắn hạn S_short, dự báo 30 ngày &amp; gom từ hay quên.</p>
+        <div class="row-inline" style="margin-top:10px">
+          <button type="button" class="btn btn-yellow" id="openFsrsFromStatsBtn">
+            ${icon("cpu", 15)} Tối ưu FSRS-7
+          </button>
+        </div>
       </div>
-      <button type="button" class="btn btn-soft" id="openFsrsFromStatsBtn">
-        ${icon("cpu", 15)} Tối ưu FSRS-6
+      <button type="button" class="mascot-actor is-banner-mascot" data-mascot="stats" aria-label="Mascot Thống kê">
+        <span class="mascot-bubble">34 tham số FSRS-7!</span>
+        <span class="mascot-circle is-purple">
+          <img src="./img/mascots/mascot-stats.webp" alt="Mascot Thống kê" width="88" height="88" decoding="async" />
+        </span>
       </button>
     </div>
 
     <div class="stats-bento">
-      <div class="bento-tile">
+      <div class="bento-tile is-sky">
         <div class="stat-label">${icon("checkCircle", 15)} Tỉ lệ nhớ</div>
         <div class="stat-value">${analytics.trueRetention}%</div>
         <div class="stat-label">${analytics.totalReviews} lượt</div>
       </div>
-      <div class="bento-tile">
+      <div class="bento-tile is-navy">
         <div class="stat-label">${icon("sparkles", 15)} Thuộc vững</div>
         <div class="stat-value">${analytics.masteredCount}</div>
-        <div class="stat-label">Ổn định ≥ 21 ngày</div>
+        <div class="stat-label">S_long ≥ 21 ngày</div>
       </div>
-      <div class="bento-tile">
+      <div class="bento-tile is-yellow">
         <div class="stat-label">${icon("chart", 15)} 30 ngày tới</div>
         <div class="stat-value">${analytics.forecastTotal30}</div>
         <div class="stat-label">${analytics.newCount} thẻ mới</div>
       </div>
-      <div class="bento-tile">
+      <div class="bento-tile is-pink">
         <div class="stat-label">${icon("flame", 15)} Chuỗi ngày</div>
         <div class="stat-value">${streak}</div>
         <div class="stat-label">ngày liên tiếp</div>
@@ -743,11 +964,12 @@ function renderStatsView() {
 
     <div class="chart-card">
       <div class="chart-head">
-        <h2>FSRS-6</h2>
+        <h2>FSRS-7 (34 tham số)</h2>
         <div class="row-inline">
-          <span class="count-chip"><strong>${isPersonalized ? "Cá nhân hóa" : "Chuẩn"}</strong></span>
+          <span class="count-chip"><strong>${isPersonalized ? "Cá nhân hóa" : "Chuẩn FSRS-7"}</strong></span>
           <span class="count-chip">Mục tiêu <strong>${Math.round((s.desiredRetention || 0.9) * 100)}%</strong></span>
-          <span class="count-chip">Ổn định TB <strong>${analytics.avgStability}d</strong></span>
+          <span class="count-chip">S_long TB <strong>${analytics.avgStability}d</strong></span>
+          <span class="count-chip">S_short TB <strong>${analytics.avgShortStability ?? 0}d</strong></span>
           <span class="count-chip">Độ khó TB <strong>${analytics.avgDifficulty || "—"}/10</strong></span>
           ${analytics.suspendedCount ? `<span class="count-chip">Ẩn <strong>${analytics.suspendedCount}</strong></span>` : ""}
           ${analytics.buriedCount ? `<span class="count-chip">Hoãn <strong>${analytics.buriedCount}</strong></span>` : ""}
@@ -842,6 +1064,7 @@ function renderStatsView() {
     }
     switchView("decks");
   });
+  bindInteractiveMascots(root);
 }
 
 /* ==================== STUDY SESSIONS (5 MODES) ==================== */
@@ -910,6 +1133,7 @@ function startStudySession(deckId, mode, practiceAll = false) {
         : mode;
 
   stopActiveRecognition();
+  studyCoachMsg = "Lật thẻ hoặc trả lời để FSRS-7 tính lịch ôn chuẩn nhất nhé!";
   studySession = {
     deckId,
     deckName: deck.name,
@@ -1124,7 +1348,6 @@ const SRS_FORMAT_META = [
 
 function renderStudyView() {
   const container = document.getElementById("studyContainer");
-  destroyGlassTree(container);
   if (!studySession) {
     switchView("decks");
     return;
@@ -1203,6 +1426,19 @@ function renderStudyView() {
     `
     : "";
 
+  const studyCoachHtml = studySession.queue.length
+    ? `
+      <div class="study-coach-strip">
+        <button type="button" class="mascot-actor" data-mascot="srs" aria-label="Mascot FSRS-7 đồng hành">
+          <span class="mascot-circle is-blue">
+            <img src="./img/mascots/mascot-srs.webp" alt="Mascot FSRS-7" width="48" height="48" decoding="async" />
+          </span>
+        </button>
+        <div class="study-coach-msg" id="studyCoachMsg">${escapeHtml(studyCoachMsg)}</div>
+      </div>
+    `
+    : "";
+
   const headerHtml = `
     <div class="study-topbar">
       <div class="study-meta">
@@ -1235,6 +1471,7 @@ function renderStudyView() {
     </div>
     ${srsMixBarHtml}
     ${studyAudioBarHtml}
+    ${studyCoachHtml}
     ${unlockBanner}
   `;
 
@@ -1632,10 +1869,7 @@ function renderStudyView() {
   }
 
   requestAnimationFrame(() => {
-    const toolbar = container.querySelector(".study-audio-toolbar");
-    if (toolbar) applyLiquidGlass(toolbar, "toolbar");
-    const typingCard = container.querySelector(".typing-card");
-    if (typingCard) typingCard.classList.add("lg-surface");
+    bindInteractiveMascots(container);
     if (enterAnimClass) {
       animateCardFollowThrough(container.querySelector("#activeCardWrapper"));
     }
@@ -1875,8 +2109,10 @@ function selectQuizOption(idx) {
   studySession.suggestedRating = opt.isCorrect ? RATING.GOOD : RATING.AGAIN;
   if (opt.isCorrect) {
     studySession.correctCount += 1;
+    studyCoachMsg = "Chuẩn xác! Chọn mức đánh giá FSRS-7 bên dưới nhé.";
     burstFromElement(document.getElementById("activeCardWrapper"), "good", true);
   } else {
+    studyCoachMsg = "Chưa đúng rồi — chọn Học lại để FSRS-7 nhắc sớm!";
     burstFromElement(document.getElementById("activeCardWrapper"), "again", false);
   }
   playWordAudio(card, getSettings().audioAccent || "us");
@@ -1904,6 +2140,11 @@ function toggleFlip() {
   cardEl.classList.add("is-flipping");
   setTimeout(() => cardEl.classList.remove("is-flipping"), 640);
   burstFromElement(cardEl, "flip", studySession.flipped);
+  studyCoachMsg = studySession.flipped
+    ? "Nhớ chính xác chứ? Đánh giá thật lòng để FSRS-7 lên lịch chuẩn!"
+    : "Lật thẻ để kiểm tra đáp án nhé!";
+  const coachEl = document.getElementById("studyCoachMsg");
+  if (coachEl) coachEl.textContent = studyCoachMsg;
 
   const footer = document.getElementById("studyFlashcardFooter");
   if (footer) {
@@ -1981,6 +2222,13 @@ function rateCurrentCard(rating) {
         : rating === RATING.EASY
           ? "easy"
           : "good";
+  const coachByRating = {
+    [RATING.AGAIN]: "Không sao! FSRS-7 đã hạ S_short để nhắc lại sớm giúp bạn nhớ chắc.",
+    [RATING.HARD]: "Cố lên! Thêm vài lượt nữa từ này sẽ vào trí nhớ dài hạn S_long.",
+    [RATING.GOOD]: "Quá chuẩn! FSRS-7 đã tăng độ ổn định S_long cho từ này.",
+    [RATING.EASY]: "Xuất sắc! FSRS-7 đẩy lịch ôn xa hơn để tiết kiệm thời gian.",
+  };
+  studyCoachMsg = coachByRating[rating] || studyCoachMsg;
   burstFromElement(
     document.getElementById("activeCardWrapper"),
     burstPreset,
@@ -2036,7 +2284,6 @@ function rateCurrentCard(rating) {
         preset: "unlock",
         ring: true,
       });
-      triggerShaderPulse(window.innerWidth / 2, window.innerHeight * 0.4, 1.35);
     }
 
     studySession.lastCardFormat = prevMode;
@@ -2334,11 +2581,6 @@ async function runImport() {
 /* ==================== ARCADE ==================== */
 function renderArcadeMenu() {
   if (arcade) arcade.destroy();
-  setShader3DPaused(false);
-  setShaderGradientPaused(false);
-  setLiquidLogoPaused(false);
-  const viewEl = document.getElementById("viewArcade");
-  destroyGlassTree(viewEl);
   const select = document.getElementById("arcadeDeckSelect");
   const decks = getDecks();
   const prevVal = select.value;
@@ -2355,38 +2597,14 @@ function renderArcadeMenu() {
   document.getElementById("recordScramble").textContent = `Kỷ lục: ${hs.scramble || 0}`;
   document.getElementById("arcadeMenu").hidden = false;
   document.getElementById("arcadeStage").hidden = true;
-  window.Container?.setLiveSyncPaused?.(false);
-  requestAnimationFrame(() => {
-    document
-      .getElementById("arcadeMenu")
-      ?.querySelectorAll(".game-tile")
-      .forEach((el) => el.classList.add("lg-surface"));
-  });
 }
 
-/* ==================== MODALS (Animate UI + Unified FX Cleanup) ==================== */
-function cleanupModalFX() {
-  if (modalR3F) {
-    try { modalR3F.unmount(); } catch { /* ignore */ }
-    modalR3F = null;
-  }
-  if (modalGlassPreview) {
-    try { modalGlassPreview.destroy(); } catch { /* ignore */ }
-    modalGlassPreview = null;
-  }
-  if (modalLogoCtrl) {
-    try { modalLogoCtrl.destroy(); } catch { /* ignore */ }
-    modalLogoCtrl = null;
-  }
-}
-
+/* ==================== MODALS (Animate UI 120 FPS) ==================== */
 function openModal(html, opts = {}) {
   const backdrop = document.getElementById("modalBackdrop");
   const card = document.getElementById("modalCard");
   modalSessionId += 1;
-  cleanupModalFX();
   const wasHidden = backdrop.hidden;
-  destroyGlassTree(card);
   card.classList.toggle("is-settings", Boolean(opts.wide));
   card.innerHTML = html;
   backdrop.hidden = false;
@@ -2402,11 +2620,9 @@ function closeModal() {
   const card = document.getElementById("modalCard");
   if (!backdrop || backdrop.hidden) return;
   captureBindingAction = null;
-  cleanupModalFX();
   const sid = ++modalSessionId;
   animateDialogClose(backdrop, card).then(() => {
     if (sid !== modalSessionId) return;
-    destroyGlassTree(card);
     card.classList.remove("is-settings");
     backdrop.hidden = true;
   });
@@ -2792,44 +3008,45 @@ function openManageDeckModal(deckId) {
   });
 }
 
-function openSettingsModal(activeTab = "glass", opts = {}) {
+function openSettingsModal(activeTab = "appearance", opts = {}) {
   if (opts.syncSubtab) settingsSyncSubtab = opts.syncSubtab;
+  const validTab = ["appearance", "shortcuts", "fsrs", "sync"].includes(activeTab)
+    ? activeTab
+    : "appearance";
   const s = getSettings();
   const kb = normalizeKeybindings(s.keybindings);
   const retPct = Math.round((s.desiredRetention || 0.9) * 100);
   const weights = normalizeWeights(s.fsrsWeights);
-  const { sampleCount } = extractTrainingSequences(getReviewLogs());
-  const evalNow = sampleCount > 0 ? evaluateWeights(extractTrainingSequences(getReviewLogs()).sequences, weights) : null;
+  const extracted = extractTrainingSequences(getReviewLogs());
+  const sampleCount = extracted.sampleCount;
+  const evalNow = sampleCount > 0 ? evaluateWeights(extracted.sequences, weights) : null;
 
-  openModal(`
+  openModal(
+    `
     <div class="modal-head">
-      <h2>Cài đặt</h2>
+      <h2>Cài đặt LexiVault</h2>
       <button type="button" class="btn btn-sm" id="closeModalBtn">Đóng</button>
     </div>
 
     <div class="settings-tabs" role="tablist">
-      <button type="button" class="tab-btn ${activeTab === "glass" ? "is-active" : ""}" data-set-tab="glass">
-        ${icon("sparkles", 13)} Kính lỏng
+      <button type="button" class="tab-btn ${validTab === "appearance" ? "is-active" : ""}" data-set-tab="appearance">
+        ${icon("palette", 13)} Giao diện
       </button>
-      <button type="button" class="tab-btn ${activeTab === "appearance" ? "is-active" : ""}" data-set-tab="appearance">
-        ${icon("palette", 13)} Nền &amp; FX
-      </button>
-      <button type="button" class="tab-btn ${activeTab === "studio3d" ? "is-active" : ""}" data-set-tab="studio3d">
-        ${icon("box", 13)} Studio 3D
-      </button>
-      <button type="button" class="tab-btn ${activeTab === "shortcuts" ? "is-active" : ""}" data-set-tab="shortcuts">
+      <button type="button" class="tab-btn ${validTab === "shortcuts" ? "is-active" : ""}" data-set-tab="shortcuts">
         ${icon("keyboard", 13)} Âm &amp; Phím
       </button>
-      <button type="button" class="tab-btn ${activeTab === "fsrs" ? "is-active" : ""}" data-set-tab="fsrs">
-        ${icon("cpu", 13)} FSRS-6
+      <button type="button" class="tab-btn ${validTab === "fsrs" ? "is-active" : ""}" data-set-tab="fsrs">
+        ${icon("cpu", 13)} FSRS-7
       </button>
-      <button type="button" class="tab-btn ${activeTab === "sync" ? "is-active" : ""}" data-set-tab="sync">
+      <button type="button" class="tab-btn ${validTab === "sync" ? "is-active" : ""}" data-set-tab="sync">
         ${icon("refresh", 13)} Đồng bộ
       </button>
     </div>
 
     <div id="settingsTabBody"></div>
-  `, { wide: true });
+  `,
+    { wide: true }
+  );
 
   const mySid = modalSessionId;
   document.getElementById("closeModalBtn").addEventListener("click", closeModal);
@@ -2842,188 +3059,47 @@ function openSettingsModal(activeTab = "glass", opts = {}) {
 
   const body = document.getElementById("settingsTabBody");
 
-  if (activeTab === "glass") {
-    const gp = getGlassParams();
-    const sliderDefs = [
-      { key: "bevelWidth", label: "Độ dày viền", min: 0.08, max: 0.44, step: 0.01, digits: 2 },
-      { key: "blurRadius", label: "Độ mờ kính", min: 0.5, max: 14, step: 0.1, digits: 1 },
-      { key: "tintOpacity", label: "Độ đục", min: 0, max: 0.5, step: 0.01, digits: 2 },
-      { key: "edgeIntensity", label: "Khúc xạ mép", min: 0, max: 0.08, step: 0.002, digits: 3 },
-      { key: "rimIntensity", label: "Ánh viền", min: 0, max: 0.16, step: 0.005, digits: 3 },
-      { key: "chromaticAberration", label: "Tán sắc RGB", min: 0, max: 0.45, step: 0.01, digits: 2 },
-      { key: "specularIntensity", label: "Bóng phản quang", min: 0.2, max: 1.8, step: 0.05, digits: 2 },
-      { key: "saturation", label: "Bão hòa màu", min: 0.8, max: 1.9, step: 0.02, digits: 2 },
-      { key: "cornerBoost", label: "Khúc xạ góc", min: 0, max: 0.07, step: 0.002, digits: 3 },
-      { key: "rippleEffect", label: "Gợn sóng", min: 0, max: 0.25, step: 0.01, digits: 2 },
-    ];
-    body.innerHTML = `
-      <div style="display:flex;flex-direction:column;gap:14px">
-        <div class="settings-section-head">
-          <label class="row-inline" style="cursor:pointer;font-size:14px">
-            <input type="checkbox" id="lgEnableToggle" ${gp.enabled !== false ? "checked" : ""} />
-            <strong>Bật kính lỏng WebGL</strong>
-          </label>
-          <div class="row-inline" style="gap:6px">
-            ${Object.values(GLASS_PRESETS)
-              .map(
-                (p) => `<button type="button" class="srs-mix-chip ${gp.preset === p.id ? "is-on" : ""}" data-glass-preset="${p.id}">${escapeHtml(p.label)}</button>`
-              )
-              .join("")}
-          </div>
-        </div>
-
-        <div id="settingsGlassMockupHost"></div>
-
-        <div class="settings-section-card">
-          <div class="fx-slider-grid">
-            ${sliderDefs
-              .map(
-                (d) => `
-              <label class="fx-slider-row">
-                <span class="fx-slider-head"><span>${d.label}</span><strong id="lgVal_${d.key}">${Number(gp[d.key]).toFixed(d.digits)}</strong></span>
-                <input type="range" data-lg-key="${d.key}" data-lg-digits="${d.digits}" min="${d.min}" max="${d.max}" step="${d.step}" value="${gp[d.key]}" />
-              </label>`
-              )
-              .join("")}
-          </div>
-
-          <div class="settings-section-head" style="padding-top:6px;border-top:1px solid var(--border)">
-            <label class="row-inline" style="cursor:pointer;font-size:13.5px">
-              <input type="checkbox" id="lgWarpToggle" ${gp.warp ? "checked" : ""} />
-              <span>Uốn tâm (warp)</span>
-            </label>
-            <div class="row-inline" style="gap:8px">
-              <button type="button" class="btn btn-sm" id="lgRandomBtn">Ngẫu nhiên</button>
-              <button type="button" class="btn btn-sm" id="lgResetBtn">Mặc định</button>
-            </div>
-          </div>
-        </div>
-      </div>
-    `;
-
-    modalGlassPreview = createCrystalMockupPreview(body.querySelector("#settingsGlassMockupHost"));
-
-    body.querySelector("#lgEnableToggle")?.addEventListener("change", (e) => {
-      const next = setGlassEnabled(Boolean(e.target.checked));
-      updateSettings({ glassParams: next });
-      if (e.target.checked) refreshAllGlass();
-    });
-    body.querySelectorAll("[data-glass-preset]").forEach((btn) => {
-      btn.addEventListener("click", () => {
-        const preset = GLASS_PRESETS[btn.dataset.glassPreset];
-        if (!preset) return;
-        const next = updateGlassParams({ ...preset.params });
-        updateSettings({ glassParams: next });
-        openSettingsModal("glass");
-      });
-    });
-    body.querySelectorAll("[data-lg-key]").forEach((el) => {
-      el.addEventListener("input", () => {
-        const key = el.dataset.lgKey;
-        const digits = Number(el.dataset.lgDigits);
-        const val = Number(el.value);
-        body.querySelector(`#lgVal_${key}`).textContent = val.toFixed(digits);
-        const next = updateGlassParams({ [key]: val, preset: "custom" });
-        updateSettings({ glassParams: next });
-        body.querySelectorAll("[data-glass-preset]").forEach((b) => b.classList.remove("is-on"));
-      });
-    });
-    body.querySelector("#lgWarpToggle")?.addEventListener("change", (e) => {
-      const next = updateGlassParams({ warp: Boolean(e.target.checked), preset: "custom" });
-      updateSettings({ glassParams: next });
-    });
-    body.querySelector("#lgRandomBtn")?.addEventListener("click", () => {
-      const next = randomizeGlassParams();
-      updateSettings({ glassParams: next });
-      openSettingsModal("glass");
-    });
-    body.querySelector("#lgResetBtn")?.addEventListener("click", () => {
-      const next = updateGlassParams({ ...DEFAULT_GLASS_PARAMS });
-      updateSettings({ glassParams: next });
-      openSettingsModal("glass");
-    });
-  } else if (activeTab === "appearance") {
-    const currentTheme = document.documentElement.dataset.theme || "fjord";
-    const cfg = getShaderGradientConfig();
-    const resolved = resolveThemeGradientConfig(currentTheme, cfg);
-    const lp = getLiquidLogoParams();
+  if (validTab === "appearance") {
+    const currentTheme = normalizeThemeId(document.documentElement.dataset.theme || s.theme || "tid");
+    const pixelCursorOn = s.enablePixelCursor !== false;
+    const pixelBurstsOn = s.enablePixelBursts !== false;
 
     body.innerHTML = `
       <div style="display:flex;flex-direction:column;gap:14px">
         <div class="settings-section-card">
           <div class="settings-section-head">
-            <strong>Phong cách nền</strong>
+            <strong>Phong cách nền Pixel (6 chủ đề 120 FPS)</strong>
+            <span class="count-chip">Zero-Blur · 0 WebGL</span>
           </div>
           <div class="settings-theme-grid">
             ${THEMES.map(
               (t) => `
               <button type="button" class="theme-swatch-btn ${t.id === currentTheme ? "is-active" : ""}" data-settings-theme="${t.id}">
-                <span class="swatch-preview" style="background:${t.swatch};background-size:10px 10px"></span>
+                <span class="swatch-preview" style="background:${t.swatch};background-size:12px 12px"></span>
                 <span>${escapeHtml(t.name)}</span>
               </button>`
             ).join("")}
           </div>
         </div>
 
-        <div class="settings-split-fx">
-          <div class="settings-section-card">
-            <div class="settings-section-head">
-              <strong>Shader Gradient</strong>
-              <label class="row-inline" style="cursor:pointer;font-size:12.5px">
-                <input type="checkbox" id="shader3dToggle" ${s.enableShader3d !== false ? "checked" : ""} />
-                <span>Bật</span>
-              </label>
-            </div>
-            <div class="row-inline" style="gap:6px">
-              ${Object.values(SHADER_GRADIENT_PRESETS)
-                .map(
-                  (p) => `<button type="button" class="srs-mix-chip ${cfg.preset === p.id ? "is-on" : ""}" data-sg-preset="${p.id}">${escapeHtml(p.label)}</button>`
-                )
-                .join("")}
-            </div>
-            <div class="row-inline" style="gap:6px">
-              ${[
-                { id: "waterPlane", label: "Sóng nước" },
-                { id: "plane", label: "Lụa phẳng" },
-                { id: "sphere", label: "Quả cầu" },
-              ]
-                .map(
-                  (t) => `<button type="button" class="srs-mix-chip ${resolved.type === t.id ? "is-on" : ""}" data-sg-type="${t.id}">${t.label}</button>`
-                )
-                .join("")}
-            </div>
-            <div class="color-swatch-row">
-              <label class="color-picker-chip"><input type="color" id="sgColor1" value="${escapeHtml(resolved.color1)}" /><span>Màu 1</span></label>
-              <label class="color-picker-chip"><input type="color" id="sgColor2" value="${escapeHtml(resolved.color2)}" /><span>Màu 2</span></label>
-              <label class="color-picker-chip"><input type="color" id="sgColor3" value="${escapeHtml(resolved.color3)}" /><span>Màu 3</span></label>
-            </div>
-            <div class="fx-slider-list">
-              <label class="fx-slider-row"><span class="fx-slider-head"><span>Tốc độ</span><strong id="sgSpeedVal">${resolved.uSpeed.toFixed(2)}</strong></span><input id="sgSpeedRange" type="range" min="0.05" max="1" step="0.05" value="${resolved.uSpeed}" /></label>
-              <label class="fx-slider-row"><span class="fx-slider-head"><span>Độ uốn</span><strong id="sgStrVal">${resolved.uStrength.toFixed(1)}</strong></span><input id="sgStrRange" type="range" min="0.4" max="5" step="0.2" value="${resolved.uStrength}" /></label>
-            </div>
-            <button type="button" class="btn btn-sm" id="sgResetBtn" style="align-self:flex-start">Mặc định theo nền</button>
+        <div class="settings-section-card">
+          <div class="settings-section-head">
+            <strong>Hiệu ứng tương tác Pixel</strong>
           </div>
-
-          <div class="settings-section-card">
-            <div class="settings-section-head">
-              <strong>Logo lỏng (WebGL2)</strong>
-              <button type="button" class="btn btn-sm" id="llResetBtn">Mặc định</button>
-            </div>
-            <div class="studio-logo-stage" style="min-height:142px;padding:12px">
-              <canvas id="settingsLogoCanvas" class="studio-logo-canvas" width="220" height="220" style="width:118px;height:118px"></canvas>
-            </div>
-            <div class="fx-slider-grid" style="gap:8px 12px">
-              ${Object.entries(LIQUID_LOGO_PARAM_SPECS)
-                .map(
-                  ([k, spec]) => `
-                <label class="fx-slider-row">
-                  <span class="fx-slider-head"><span>${escapeHtml(spec.label)}</span><strong id="llVal_${k}">${Number(lp[k]).toFixed(spec.step < 0.01 ? 3 : 2)}</strong></span>
-                  <input type="range" data-ll-param="${k}" min="${spec.min}" max="${spec.max}" step="${spec.step}" value="${lp[k]}" />
-                </label>`
-                )
-                .join("")}
-            </div>
-          </div>
+          <label class="uiverse-switch-row">
+            <span class="uiverse-switch">
+              <input type="checkbox" id="pixelCursorToggle" ${pixelCursorOn ? "checked" : ""} />
+              <span class="uiverse-slider"></span>
+            </span>
+            <span><strong>Con trỏ chuột Pixel 16-bit</strong> (giống theieltsdictionary.com)</span>
+          </label>
+          <label class="uiverse-switch-row">
+            <span class="uiverse-switch">
+              <input type="checkbox" id="pixelBurstsToggle" ${pixelBurstsOn ? "checked" : ""} />
+              <span class="uiverse-slider"></span>
+            </span>
+            <span><strong>Pháo hoa Pixel 8-bit</strong> khi lật thẻ, bấm mascot &amp; chuyển trang</span>
+          </label>
         </div>
       </div>
     `;
@@ -3037,145 +3113,28 @@ function openSettingsModal(activeTab = "glass", opts = {}) {
         runThemeIrisTransition(ox, oy, () => {
           applyTheme(id);
           updateSettings({ theme: id });
-          refreshAllGlass();
           body.querySelectorAll("[data-settings-theme]").forEach((b) =>
             b.classList.toggle("is-active", b.dataset.settingsTheme === id)
           );
         });
         triggerBurst(ox, oy, { preset: "flip", ring: false, count: 16 });
-        triggerShaderPulse(ox, oy, 1.1);
       });
     });
 
-    body.querySelector("#shader3dToggle")?.addEventListener("change", (e) => {
+    body.querySelector("#pixelCursorToggle")?.addEventListener("change", (e) => {
       const checked = Boolean(e.target.checked);
-      setShaderGradientEnabled(checked);
-      updateSettings({ enableShader3d: checked });
-      showToast(checked ? "Đã bật Shader 3D." : "Đã tắt Shader 3D.", "info");
-    });
-    body.querySelectorAll("[data-sg-preset]").forEach((btn) => {
-      btn.addEventListener("click", () => {
-        const presetId = btn.dataset.sgPreset;
-        const p = SHADER_GRADIENT_PRESETS[presetId];
-        const next = updateShaderGradientConfig({
-          preset: presetId,
-          type: p?.type || "waterPlane",
-          color1: "",
-          color2: "",
-          color3: "",
-        });
-        updateSettings({ shaderGradient: next });
-        openSettingsModal("appearance");
-      });
-    });
-    body.querySelectorAll("[data-sg-type]").forEach((btn) => {
-      btn.addEventListener("click", () => {
-        const next = updateShaderGradientConfig({ type: btn.dataset.sgType });
-        updateSettings({ shaderGradient: next });
-        openSettingsModal("appearance");
-      });
-    });
-    ["sgColor1", "sgColor2", "sgColor3"].forEach((id, idx) => {
-      body.querySelector(`#${id}`)?.addEventListener("input", (e) => {
-        const next = updateShaderGradientConfig({ [`color${idx + 1}`]: e.target.value });
-        updateSettings({ shaderGradient: next });
-      });
-    });
-    body.querySelector("#sgSpeedRange")?.addEventListener("input", (e) => {
-      const val = Number(e.target.value);
-      body.querySelector("#sgSpeedVal").textContent = val.toFixed(2);
-      updateSettings({ shaderGradient: updateShaderGradientConfig({ uSpeed: val }) });
-    });
-    body.querySelector("#sgStrRange")?.addEventListener("input", (e) => {
-      const val = Number(e.target.value);
-      body.querySelector("#sgStrVal").textContent = val.toFixed(1);
-      updateSettings({ shaderGradient: updateShaderGradientConfig({ uStrength: val }) });
-    });
-    body.querySelector("#sgResetBtn")?.addEventListener("click", () => {
-      updateSettings({ shaderGradient: updateShaderGradientConfig({ ...DEFAULT_SHADER_GRADIENT_CONFIG }) });
-      openSettingsModal("appearance");
+      document.documentElement.dataset.pixelCursor = String(checked);
+      updateSettings({ enablePixelCursor: checked });
+      showToast(checked ? "Đã bật con trỏ Pixel 16-bit." : "Đã chuyển về con trỏ hệ thống.", "info");
     });
 
-    const logoCanvas = body.querySelector("#settingsLogoCanvas");
-    mountLiquidLogoCanvas(logoCanvas, { resolution: 256, params: lp }).then((ctrl) => {
-      if (mySid === modalSessionId && document.getElementById("settingsLogoCanvas") === logoCanvas) {
-        modalLogoCtrl = ctrl;
-      } else {
-        ctrl?.destroy();
-      }
+    body.querySelector("#pixelBurstsToggle")?.addEventListener("change", (e) => {
+      const checked = Boolean(e.target.checked);
+      setPixelBurstsEnabled(checked);
+      updateSettings({ enablePixelBursts: checked });
+      showToast(checked ? "Đã bật pháo hoa Pixel 8-bit." : "Đã tắt pháo hoa Pixel.", "info");
     });
-    body.querySelectorAll("[data-ll-param]").forEach((el) => {
-      el.addEventListener("input", () => {
-        const k = el.dataset.llParam;
-        const spec = LIQUID_LOGO_PARAM_SPECS[k];
-        const v = Number(el.value);
-        body.querySelector(`#llVal_${k}`).textContent = v.toFixed(spec.step < 0.01 ? 3 : 2);
-        updateSettings({ liquidLogo: updateLiquidLogoParams({ [k]: v }) });
-      });
-    });
-    body.querySelector("#llResetBtn")?.addEventListener("click", () => {
-      updateSettings({ liquidLogo: updateLiquidLogoParams({ ...DEFAULT_LIQUID_LOGO_PARAMS }) });
-      openSettingsModal("appearance");
-    });
-  } else if (activeTab === "studio3d") {
-    body.innerHTML = `
-      <div style="display:flex;flex-direction:column;gap:12px">
-        <div id="r3fCanvasMount" class="r3f-canvas-mount studio-modal-mount" aria-label="Khung xoay sản phẩm 3D 360 độ"></div>
-        <div class="studio-toolbar">
-          <div class="row-inline" style="gap:6px">
-            <button type="button" class="srs-mix-chip ${studioState.model === "card" ? "is-on" : ""}" data-studio-model="card">Thẻ LV</button>
-            <button type="button" class="srs-mix-chip ${studioState.model === "trophy" ? "is-on" : ""}" data-studio-model="trophy">Cúp FSRS</button>
-            <button type="button" class="srs-mix-chip ${studioState.model === "prism" ? "is-on" : ""}" data-studio-model="prism">Lăng kính</button>
-          </div>
-          <div class="row-inline" style="gap:6px">
-            <button type="button" class="srs-mix-chip ${studioState.lighting === "studio" ? "is-on" : ""}" data-studio-light="studio">Studio</button>
-            <button type="button" class="srs-mix-chip ${studioState.lighting === "sunset" ? "is-on" : ""}" data-studio-light="sunset">Hoàng hôn</button>
-            <button type="button" class="srs-mix-chip ${studioState.lighting === "cyber" ? "is-on" : ""}" data-studio-light="cyber">Cực quang</button>
-            <button type="button" class="srs-mix-chip ${studioState.autoRotate ? "is-on" : ""}" id="studioAutoRotateBtn" aria-pressed="${String(studioState.autoRotate)}">Xoay 360°</button>
-          </div>
-        </div>
-        <div class="compat-note-box">
-          React 18 ↔ @react-three/fiber@^8 • drei@^9 &nbsp;|&nbsp;
-          React 19 ↔ @react-three/fiber@^9 • drei@^10 &nbsp;|&nbsp;
-          Đang chạy: React ${R3F_COMPAT_MATRIX.active.react} / R3F ${R3F_COMPAT_MATRIX.active.r3f} / Three ${R3F_COMPAT_MATRIX.active.three}
-        </div>
-      </div>
-    `;
-
-    const mount = body.querySelector("#r3fCanvasMount");
-    mountR3FStudio(mount, studioState).then((ctrl) => {
-      if (mySid === modalSessionId && document.getElementById("r3fCanvasMount") === mount) {
-        modalR3F = ctrl;
-      } else {
-        ctrl?.unmount();
-      }
-    });
-
-    body.querySelectorAll("[data-studio-model]").forEach((btn) => {
-      btn.addEventListener("click", () => {
-        studioState.model = btn.dataset.studioModel;
-        body.querySelectorAll("[data-studio-model]").forEach((b) =>
-          b.classList.toggle("is-on", b.dataset.studioModel === studioState.model)
-        );
-        modalR3F?.update({ model: studioState.model });
-      });
-    });
-    body.querySelectorAll("[data-studio-light]").forEach((btn) => {
-      btn.addEventListener("click", () => {
-        studioState.lighting = btn.dataset.studioLight;
-        body.querySelectorAll("[data-studio-light]").forEach((b) =>
-          b.classList.toggle("is-on", b.dataset.studioLight === studioState.lighting)
-        );
-        modalR3F?.update({ lighting: studioState.lighting });
-      });
-    });
-    body.querySelector("#studioAutoRotateBtn")?.addEventListener("click", (e) => {
-      studioState.autoRotate = !studioState.autoRotate;
-      e.currentTarget.classList.toggle("is-on", studioState.autoRotate);
-      e.currentTarget.setAttribute("aria-pressed", String(studioState.autoRotate));
-      modalR3F?.update({ autoRotate: studioState.autoRotate });
-    });
-  } else if (activeTab === "shortcuts") {
+  } else if (validTab === "shortcuts") {
     const volPct = Math.round((typeof s.audioVolume === "number" ? s.audioVolume : 0.9) * 100);
     const autoOn = s.autoPlayAudio !== false;
     body.innerHTML = `
@@ -3203,8 +3162,11 @@ function openSettingsModal(activeTab = "glass", opts = {}) {
           </div>
         </div>
 
-        <label class="row-inline" style="cursor:pointer;font-size:14px">
-          <input type="checkbox" id="autoPlayAudioToggle" ${autoOn ? "checked" : ""} />
+        <label class="uiverse-switch-row">
+          <span class="uiverse-switch">
+            <input type="checkbox" id="autoPlayAudioToggle" ${autoOn ? "checked" : ""} />
+            <span class="uiverse-slider"></span>
+          </span>
           <span><strong>Tự đọc từ mới</strong></span>
         </label>
       </div>
@@ -3277,13 +3239,23 @@ function openSettingsModal(activeTab = "glass", opts = {}) {
         openSettingsModal("shortcuts");
       });
     });
-  } else if (activeTab === "fsrs") {
+  } else if (validTab === "fsrs") {
     const optDate = s.fsrsOptimizedAt
       ? new Date(s.fsrsOptimizedAt).toLocaleString("vi-VN")
-      : "Mặc định";
+      : "Mặc định FSRS-7";
     const enabledFmts = normalizeSrsFormats(s.srsReviewFormats);
     body.innerHTML = `
       <div style="display:flex;flex-direction:column;gap:14px">
+        <div class="info-box" style="display:flex;flex-direction:column;gap:8px">
+          <div class="row-inline" style="justify-content:space-between">
+            <strong style="font-size:13.5px">FSRS-7 Dual-Stability (34 tham số chính thức)</strong>
+            <span class="count-chip">S_long + S_short + Newton</span>
+          </div>
+          <div style="font-size:12.5px;color:var(--muted)">
+            Đường cong quên 2 thành phần dài/ngắn hạn, giảm chấn độ khó có trọng số bất ngờ khi quên, và giải lịch ôn chính xác bằng Newton-Raphson.
+          </div>
+        </div>
+
         <div class="info-box" style="display:flex;flex-direction:column;gap:8px">
           <strong style="font-size:13.5px">Hình thức ôn SRS từ cũ</strong>
           <div class="row-inline" style="gap:14px">
@@ -3319,14 +3291,17 @@ function openSettingsModal(activeTab = "glass", opts = {}) {
           </div>
         </div>
 
-        <label class="row-inline" style="cursor:pointer;font-size:14px">
-          <input type="checkbox" id="fuzzToggle" ${s.enableFuzz !== false ? "checked" : ""} />
-          <span><strong>Cân bằng tải Fuzzing</strong></span>
+        <label class="uiverse-switch-row">
+          <span class="uiverse-switch">
+            <input type="checkbox" id="fuzzToggle" ${s.enableFuzz !== false ? "checked" : ""} />
+            <span class="uiverse-slider"></span>
+          </span>
+          <span><strong>Cân bằng tải Fuzzing</strong> (dàn đều thẻ sang ngày ít lịch ôn)</span>
         </label>
 
         <div class="info-box" style="display:flex;flex-direction:column;gap:8px">
           <div class="row-inline" style="justify-content:space-between">
-            <strong>FSRS-6 Optimizer</strong>
+            <strong>FSRS-7 Optimizer (34 tham số)</strong>
             <span class="source-badge">${sampleCount}/30 mẫu</span>
           </div>
           <div style="font-size:12.5px;color:var(--muted)">
@@ -3335,19 +3310,19 @@ function openSettingsModal(activeTab = "glass", opts = {}) {
           </div>
           <div class="row-inline">
             <button type="button" class="btn btn-primary btn-sm" id="runOptimizerBtn">
-              ${icon("cpu", 14)} Tối ưu tham số
+              ${icon("cpu", 14)} Tối ưu 34 tham số
             </button>
             <button type="button" class="btn btn-sm" id="resetFsrsWeightsBtn">
-              ${icon("refresh", 14)} Mặc định
+              ${icon("refresh", 14)} Mặc định FSRS-7
             </button>
           </div>
         </div>
 
         <div class="field">
-          <label for="weightsInput">21 tham số FSRS-6</label>
-          <textarea id="weightsInput" class="textarea" style="min-height:72px">${weights.join(", ")}</textarea>
+          <label for="weightsInput">34 tham số FSRS-7 (w0..w33)</label>
+          <textarea id="weightsInput" class="textarea" style="min-height:84px;font-family:var(--font-mono);font-size:12px">${weights.join(", ")}</textarea>
           <div class="row-inline" style="justify-content:flex-end;margin-top:6px">
-            <button type="button" class="btn btn-sm" id="saveWeightsBtn">Lưu tham số</button>
+            <button type="button" class="btn btn-sm" id="saveWeightsBtn">Lưu 34 tham số</button>
           </div>
         </div>
       </div>
@@ -3400,6 +3375,7 @@ function openSettingsModal(activeTab = "glass", opts = {}) {
       }
       if (res.improved) {
         updateSettings({
+          fsrsVersion: 7,
           fsrsWeights: res.weights,
           fsrsOptimizedAt: Date.now(),
           fsrsMetrics: {
@@ -3408,16 +3384,16 @@ function openSettingsModal(activeTab = "glass", opts = {}) {
             sampleCount: res.sampleCount,
           },
         });
-        showToast(`Tối ưu FSRS-6 thành công! Log-Loss giảm ${res.logLossBefore} → ${res.logLossAfter}.`, "success");
+        showToast(`Tối ưu FSRS-7 thành công! Log-Loss giảm ${res.logLossBefore} → ${res.logLossAfter}.`, "success");
       } else {
-        showToast(`Bộ tham số hiện tại đã tối ưu trên ${res.sampleCount} lượt ôn (Log-Loss ${res.logLossBefore}).`, "info");
+        showToast(`Bộ 34 tham số hiện tại đã tối ưu trên ${res.sampleCount} lượt ôn (Log-Loss ${res.logLossBefore}).`, "info");
       }
       openSettingsModal("fsrs");
       if (activeView === "stats") renderStatsView();
     });
     body.querySelector("#resetFsrsWeightsBtn").addEventListener("click", () => {
-      updateSettings({ fsrsWeights: [...FSRS6_DEFAULT_WEIGHTS], fsrsOptimizedAt: 0, fsrsMetrics: null });
-      showToast("Đã khôi phục 21 tham số mặc định FSRS-6.");
+      updateSettings({ fsrsVersion: 7, fsrsWeights: [...FSRS7_DEFAULT_WEIGHTS], fsrsOptimizedAt: 0, fsrsMetrics: null });
+      showToast("Đã khôi phục 34 tham số mặc định FSRS-7.");
       openSettingsModal("fsrs");
       if (activeView === "stats") renderStatsView();
     });
@@ -3427,12 +3403,12 @@ function openSettingsModal(activeTab = "glass", opts = {}) {
         .value.split(/[,\s]+/)
         .map((x) => Number(x.trim()))
         .filter((n) => Number.isFinite(n));
-      if (nums.length !== 21) {
-        showToast(`Cần đúng 21 số (bạn nhập ${nums.length} số).`, "error");
+      if (nums.length !== 34) {
+        showToast(`Cần đúng 34 số cho FSRS-7 (bạn nhập ${nums.length} số).`, "error");
         return;
       }
-      updateSettings({ fsrsWeights: normalizeWeights(nums), fsrsOptimizedAt: Date.now() });
-      showToast("Đã lưu 21 tham số FSRS-6!", "success");
+      updateSettings({ fsrsVersion: 7, fsrsWeights: normalizeWeights(nums), fsrsOptimizedAt: Date.now() });
+      showToast("Đã lưu 34 tham số FSRS-7!", "success");
       openSettingsModal("fsrs");
     });
   } else {
@@ -3747,26 +3723,19 @@ async function bootstrap() {
     txt.textContent = message;
   });
 
-  applyTheme(getSettings().theme || "fjord");
+  applyTheme(getSettings().theme || "tid");
+  document.documentElement.dataset.pixelCursor = String(getSettings().enablePixelCursor !== false);
+  setPixelBurstsEnabled(getSettings().enablePixelBursts !== false);
   initMotionTokens();
   const initVol = typeof getSettings().audioVolume === "number" ? getSettings().audioVolume : 0.9;
   setAudioVolume(initVol);
   if (initVol > 0) lastNonZeroVolume = initVol;
   initAmbient3DScene();
-  if (getSettings().glassParams) updateGlassParams(getSettings().glassParams);
-  initShader3D({ enabled: false });
-  initShaderGradient({
-    enabled: getSettings().enableShader3d !== false,
-    config: getSettings().shaderGradient,
-  });
-  initBrandLiquidLogo(getSettings().liquidLogo);
-  initInteractive3DTilt();
   renderDashboard();
+  bindInteractiveMascots(document.getElementById("viewImport"));
+  bindInteractiveMascots(document.getElementById("viewArcade"));
   requestAnimationFrame(() => {
     updateNavIndicator();
-    applyLiquidGlass(document.querySelector(".main-nav"), "nav");
-    document.getElementById("openSyncBtn")?.classList.add("lg-surface");
-    document.getElementById("openSettingsBtn")?.classList.add("lg-surface");
   });
   let navResizeTimer = null;
   window.addEventListener("resize", () => {
@@ -3774,7 +3743,6 @@ async function bootstrap() {
     clearTimeout(navResizeTimer);
     navResizeTimer = setTimeout(() => {
       updateNavIndicator();
-      refreshAllGlass();
     }, 180);
   });
 
@@ -3790,8 +3758,12 @@ async function bootstrap() {
   });
   document.getElementById("newDeckBtn").addEventListener("click", openCreateDeckModal);
   document.getElementById("quickImportBtn").addEventListener("click", () => switchView("import"));
-  document.getElementById("openSettingsBtn").addEventListener("click", () => openSettingsModal("glass"));
+  document.getElementById("openSettingsBtn").addEventListener("click", () => openSettingsModal("appearance"));
   document.getElementById("openSyncBtn").addEventListener("click", () => openSettingsModal("sync"));
+  document.getElementById("pixelGuideFab")?.addEventListener("click", () => {
+    playTileClickSfx(true);
+    openQuickGuideModal();
+  });
 
   document.getElementById("modalBackdrop").addEventListener("click", (e) => {
     if (e.target.id === "modalBackdrop") closeModal();
@@ -3880,10 +3852,6 @@ async function bootstrap() {
       }
       document.getElementById("arcadeMenu").hidden = true;
       document.getElementById("arcadeStage").hidden = false;
-      setShader3DPaused(true);
-      setShaderGradientPaused(true);
-      setLiquidLogoPaused(true);
-      window.Container?.setLiveSyncPaused?.(true);
       arcade.startGame(btn.dataset.game, cards, getSettings().audioAccent || "us");
     });
   });
@@ -3897,7 +3865,7 @@ async function bootstrap() {
     const cfg = loadSyncConfig();
     if (cfg.autoSync && (cfg.token || cfg.githubToken)) {
       syncNow().then(() => {
-        applyTheme(getSettings().theme || "fjord");
+        applyTheme(getSettings().theme || "tid");
         setAudioVolume(typeof getSettings().audioVolume === "number" ? getSettings().audioVolume : 0.9);
         if (activeView === "decks") renderDashboard();
         if (activeView === "stats") renderStatsView();
@@ -3909,7 +3877,7 @@ async function bootstrap() {
       const cfg = loadSyncConfig();
       if (cfg.autoSync && (cfg.token || cfg.githubToken)) {
         syncNow().then(() => {
-          applyTheme(getSettings().theme || "fjord");
+          applyTheme(getSettings().theme || "tid");
           setAudioVolume(typeof getSettings().audioVolume === "number" ? getSettings().audioVolume : 0.9);
           if (activeView === "decks") renderDashboard();
           if (activeView === "stats") renderStatsView();
@@ -3920,7 +3888,7 @@ async function bootstrap() {
   const cfg = loadSyncConfig();
   if (cfg.token || cfg.githubToken) {
     syncNow().then(() => {
-      applyTheme(getSettings().theme || "fjord");
+      applyTheme(getSettings().theme || "tid");
       setAudioVolume(typeof getSettings().audioVolume === "number" ? getSettings().audioVolume : 0.9);
       if (activeView === "decks") renderDashboard();
     });
@@ -3989,20 +3957,29 @@ async function bootstrap() {
 
     const sorted = [...deltas].sort((a, b) => a - b);
     const avg = deltas.length ? deltas.reduce((a, b) => a + b, 0) / deltas.length : 0;
+    const median = sorted.length ? sorted[Math.floor(sorted.length / 2)] : 0;
     const p95 = sorted.length ? sorted[Math.min(sorted.length - 1, Math.floor(sorted.length * 0.95))] : 0;
     const max = sorted.length ? sorted[sorted.length - 1] : 0;
+    let activeBackdropBlurs = 0;
+    document.querySelectorAll("*").forEach((el) => {
+      const bf = getComputedStyle(el).backdropFilter;
+      if (bf && bf !== "none") activeBackdropBlurs += 1;
+    });
+    const activeWebglCanvases = [...document.querySelectorAll("canvas")].filter((c) => {
+      if (c.id === "ambient3dCanvas" || c.id === "heroCatCanvas") return false;
+      return Boolean(c.getContext?.("webgl2") || c.getContext?.("webgl"));
+    }).length;
     const benchReport = {
       idleCanvasFrames,
       idleCanvasSleeping: canvasAfterIdle.isSleeping,
-      activeSvgFilters: document.querySelectorAll('svg defs filter[id^="lg-filter-"]').length,
-      glassContainers: getActiveGlassCount(),
-      shaderGradient: getShaderGradientStats(),
-      liquidLogo: getLiquidLogoStats(),
-      shader: getShaderStats(),
+      activeWebglCanvases,
+      activeBackdropBlurs,
       samples: deltas.length,
+      medianFrameMs: Number(median.toFixed(2)),
       avgFrameMs: Number(avg.toFixed(2)),
       p95FrameMs: Number(p95.toFixed(2)),
       maxFrameMs: Number(max.toFixed(2)),
+      estimatedFps: median > 0 ? Math.round(1000 / median) : 0,
     };
     const pre = document.createElement("pre");
     pre.id = "benchReport";

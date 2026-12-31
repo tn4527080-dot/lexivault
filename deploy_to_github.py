@@ -129,7 +129,7 @@ def push_to_github(
                 token,
                 {
                     "name": repo_name,
-                    "description": "LexiVault — FSRS-6 English Vocabulary Learning Web App",
+                    "description": "LexiVault — FSRS-7 Pixel English Vocabulary Learning Web App",
                     "private": private,
                     "auto_init": True,
                 },
@@ -172,9 +172,9 @@ def push_to_github(
         "POST",
         f"/repos/{owner}/{repo_name}/git/trees",
         token,
-        {"base_tree": base_tree_sha, "tree": tree_entries},
+        {"tree": tree_entries},
     )
-    commit_msg = "Deploy LexiVault FSRS-6 for Render" if not repo_exists else "Update LexiVault FSRS-6"
+    commit_msg = "Deploy LexiVault FSRS-7 Pixel for Render" if not repo_exists else "Update LexiVault FSRS-7 Pixel"
     new_commit = _gh_request(
         "POST",
         f"/repos/{owner}/{repo_name}/git/commits",

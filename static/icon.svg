@@ -1,9 +1,14 @@
-<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 256 256" width="256" height="256" role="img" aria-labelledby="title">
-  <title id="title">LexiVault App Icon</title>
-  <!-- Solid flat rounded-square tile (22% corner radius, zero strokes/filters) -->
-  <rect x="0" y="0" width="256" height="256" rx="56" fill="#123763"/>
-  <!-- Architectural L vault cradle in crisp white (optically centered inside tile) -->
-  <path fill="#FFFFFF" d="M 52 62 A 10 10 0 0 1 62 52 H 78 A 10 10 0 0 1 88 62 V 168 H 194 A 10 10 0 0 1 204 178 V 194 A 10 10 0 0 1 194 204 H 66 A 14 14 0 0 1 52 190 Z"/>
-  <!-- Flipped flashcard V chevron in Retention Gold (exact 45° angles) -->
-  <path fill="#F4A636" d="M 108 90 L 131 67 L 156 92 L 181 67 L 204 90 L 156 138 Z"/>
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64" shape-rendering="crispEdges">
+  <rect width="64" height="64" rx="14" fill="#233014"/>
+  <rect x="4" y="4" width="56" height="56" rx="10" fill="none" stroke="#6a8042" stroke-width="3"/>
+  <rect x="12" y="16" width="40" height="34" fill="#15171c"/>
+  <rect x="14" y="18" width="17" height="28" fill="#fff8eb"/>
+  <rect x="33" y="18" width="17" height="28" fill="#ffe787"/>
+  <rect x="31" y="16" width="2" height="34" fill="#15171c"/>
+  <rect x="18" y="24" width="9" height="3" fill="#6a8042"/>
+  <rect x="18" y="30" width="9" height="3" fill="#6a8042"/>
+  <rect x="18" y="36" width="6" height="3" fill="#6a8042"/>
+  <rect x="37" y="14" width="8" height="18" fill="#ed7a13"/>
+  <rect x="39" y="30" width="4" height="4" fill="#fff8eb"/>
+  <rect x="37" y="36" width="9" height="3" fill="#15171c"/>
 </svg>

@@ -1,46 +1,34 @@
 /**
- * Animate UI + Motion Design Physics Engine (zero-dependency ES module).
- * Implements exact Animate UI motion tokens, damped harmonic oscillator spring ODE solver
- * outputting CSS linear() curves, Web Animations API dialog/popover/toast recipes,
- * View Transitions API directional page & circular theme-iris choreography, and
- * Disney follow-through staggering for study cards.
+ * 120 FPS Compositor-Only Motion Engine (Animate UI + Disney Timing Principles).
+ * - Animates ONLY transform and opacity (zero filter: blur, zero layout properties).
+ * - 120Hz damped harmonic oscillator spring ODE solver -> CSS linear() curves.
+ * - Snappy, playful pixel-tactile durations (120ms-280ms) with strict reduced-motion fallback.
  */
 
 export const EASE = {
-  out: "cubic-bezier(0.23, 1, 0.32, 1)",
-  soft: "cubic-bezier(0.215, 0.61, 0.355, 1)",
-  drawer: "cubic-bezier(0.34, 1.2, 0.64, 1)",
-  inOut: "cubic-bezier(0.77, 0, 0.175, 1)",
-  away: "cubic-bezier(0.33, 0.17, 0.67, 0.5)",
-  leave: "cubic-bezier(0, 0, 0.58, 1)",
-  enter: "cubic-bezier(0.25, 0.1, 0.35, 1)",
+  out: "cubic-bezier(0.16, 1, 0.3, 1)",
+  soft: "cubic-bezier(0.22, 1, 0.36, 1)",
+  pop: "cubic-bezier(0.34, 1.56, 0.64, 1)",
+  inOut: "cubic-bezier(0.65, 0, 0.35, 1)",
+  away: "cubic-bezier(0.7, 0, 0.84, 0)",
   resize: "cubic-bezier(0.4, 0, 0.1, 1)",
 };
 
 export const SCALE = {
-  press: 0.97,
-  choice: 0.985,
-  tooltip: 0.7,
-  popover: 0.8,
-  menu: 0.9,
-  dialog: 0.84,
-  toast: 0.96,
-};
-
-export const BLUR = {
-  icon: "blur(2px)",
-  surface: "blur(4px)",
-  panel: "blur(6px)",
+  press: 0.96,
+  choice: 0.98,
+  popover: 0.88,
+  dialog: 0.9,
+  toast: 0.95,
 };
 
 export const SPRING_SPECS = {
-  press: { stiffness: 550, damping: 30, mass: 1 },
-  pop: { stiffness: 400, damping: 29, mass: 1 },
-  dialog: { stiffness: 150, damping: 25, mass: 1 },
-  toast: { stiffness: 280, damping: 24, mass: 1 },
-  selection: { stiffness: 300, damping: 30, mass: 1 },
-  slide: { stiffness: 300, damping: 35, mass: 1 },
-  entrance: { stiffness: 200, damping: 20, mass: 1 },
+  press: { stiffness: 620, damping: 32, mass: 1 },
+  pop: { stiffness: 460, damping: 26, mass: 1 },
+  mascot: { stiffness: 420, damping: 20, mass: 1 },
+  dialog: { stiffness: 320, damping: 28, mass: 1 },
+  toast: { stiffness: 360, damping: 26, mass: 1 },
+  selection: { stiffness: 420, damping: 32, mass: 1 },
 };
 
 const springCache = new Map();
@@ -53,18 +41,17 @@ export function isReducedMotion() {
 }
 
 /**
- * Solve a damped harmonic oscillator x'' = -k*(x - 1) - c*v from x(0)=0, v(0)=0
- * and return { durationMs, easing: "linear(...)" } for CSS / WAAPI springs.
+ * Solve damped harmonic oscillator at 120Hz step -> CSS linear(...) curve.
  */
-export function solveSpringLinear(stiffness = 300, damping = 30, mass = 1) {
+export function solveSpringLinear(stiffness = 380, damping = 28, mass = 1) {
   const key = `${stiffness}:${damping}:${mass}`;
   if (springCache.has(key)) return springCache.get(key);
 
-  const k = Math.max(10, Number(stiffness) || 300);
-  const c = Math.max(1, Number(damping) || 30);
+  const k = Math.max(10, Number(stiffness) || 380);
+  const c = Math.max(1, Number(damping) || 28);
   const m = Math.max(0.1, Number(mass) || 1);
   const dt = 1 / 120;
-  const maxTime = 1.2;
+  const maxTime = 0.9;
 
   let x = 0;
   let v = 0;
@@ -77,13 +64,13 @@ export function solveSpringLinear(stiffness = 300, damping = 30, mass = 1) {
     x += v * dt;
     t += dt;
     raw.push(x);
-    if (t > 0.08 && Math.abs(1 - x) < 0.002 && Math.abs(v) < 0.005) {
+    if (t > 0.06 && Math.abs(1 - x) < 0.002 && Math.abs(v) < 0.006) {
       break;
     }
   }
   raw[raw.length - 1] = 1;
 
-  const targetPoints = 24;
+  const targetPoints = 22;
   const sampled = [];
   for (let i = 0; i < targetPoints; i++) {
     const idx = Math.min(
@@ -96,7 +83,7 @@ export function solveSpringLinear(stiffness = 300, damping = 30, mass = 1) {
   sampled[sampled.length - 1] = 1;
 
   const result = {
-    durationMs: Math.max(120, Math.round(t * 1000)),
+    durationMs: Math.max(110, Math.round(t * 1000)),
     easing: `linear(${sampled.join(", ")})`,
   };
   springCache.set(key, result);
@@ -116,7 +103,7 @@ function getSpringTiming(specName) {
   if (canUseLinearEasing()) {
     return solveSpringLinear(spec.stiffness, spec.damping, spec.mass);
   }
-  return { durationMs: 360, easing: EASE.out };
+  return { durationMs: 240, easing: EASE.pop };
 }
 
 export function initMotionTokens() {
@@ -125,7 +112,7 @@ export function initMotionTokens() {
   for (const [name, spec] of Object.entries(SPRING_SPECS)) {
     const solved = canUseLinearEasing()
       ? solveSpringLinear(spec.stiffness, spec.damping, spec.mass)
-      : { durationMs: name === "press" ? 180 : 380, easing: EASE.out };
+      : { durationMs: name === "press" ? 140 : 260, easing: EASE.pop };
     rootStyle.setProperty(`--spring-${name}`, solved.easing);
     rootStyle.setProperty(`--dur-spring-${name}`, `${solved.durationMs}ms`);
   }
@@ -151,33 +138,19 @@ function runAnim(el, keyframes, options) {
   }
 }
 
-/* ==================== MODAL (Animate UI modal.md recipe) ==================== */
 export function animateDialogOpen(backdropEl, cardEl) {
   if (!backdropEl || !cardEl) return;
   cancelAnimations(backdropEl);
   cancelAnimations(cardEl);
 
   const reduce = isReducedMotion();
-  const targetBg =
-    getComputedStyle(document.documentElement)
-      .getPropertyValue("--modal-backdrop-bg")
-      .trim() || "rgba(12, 18, 28, 0.50)";
-
-  // Animate backdrop backgroundColor cleanly (keep static CSS blur — never animate blur radius!)
-  runAnim(
-    backdropEl,
-    [
-      { backgroundColor: "rgba(10, 16, 28, 0)" },
-      { backgroundColor: targetBg },
-    ],
-    { duration: reduce ? 160 : 320, easing: EASE.soft }
-  );
+  runAnim(backdropEl, [{ opacity: 0 }, { opacity: 1 }], {
+    duration: reduce ? 100 : 180,
+    easing: EASE.out,
+  });
 
   if (reduce) {
-    runAnim(cardEl, [{ opacity: 0 }, { opacity: 1 }], {
-      duration: 160,
-      easing: EASE.out,
-    });
+    runAnim(cardEl, [{ opacity: 0 }, { opacity: 1 }], { duration: 100, easing: EASE.out });
     return;
   }
 
@@ -185,23 +158,11 @@ export function animateDialogOpen(backdropEl, cardEl) {
   runAnim(
     cardEl,
     [
-      {
-        opacity: 0.01,
-        transform: `perspective(650px) rotateX(-16deg) scale(${SCALE.dialog})`,
-      },
-      {
-        opacity: 1,
-        transform: "perspective(650px) rotateX(0deg) scale(1)",
-      },
+      { opacity: 0, transform: `translate3d(0, 14px, 0) scale(${SCALE.dialog})` },
+      { opacity: 1, transform: "translate3d(0, 0, 0) scale(1)" },
     ],
     { duration: sp.durationMs, easing: sp.easing }
   );
-  // Crisp leading opacity fade ahead of spring tilt (per Animate UI modal.md)
-  runAnim(cardEl, [{ opacity: 0 }, { opacity: 1 }], {
-    duration: 220,
-    easing: EASE.soft,
-    composite: "replace",
-  });
 }
 
 export function animateDialogClose(backdropEl, cardEl) {
@@ -210,36 +171,19 @@ export function animateDialogClose(backdropEl, cardEl) {
   cancelAnimations(cardEl);
 
   const reduce = isReducedMotion();
-  const startBg =
-    getComputedStyle(backdropEl).backgroundColor || "rgba(12, 18, 28, 0.50)";
-
-  const backAnim = runAnim(
-    backdropEl,
-    [
-      { backgroundColor: startBg },
-      { backgroundColor: "rgba(10, 16, 28, 0)" },
-    ],
-    { duration: reduce ? 120 : 190, easing: EASE.soft }
-  );
-
+  const backAnim = runAnim(backdropEl, [{ opacity: 1 }, { opacity: 0 }], {
+    duration: reduce ? 90 : 140,
+    easing: EASE.away,
+  });
   const cardAnim = reduce
-    ? runAnim(cardEl, [{ opacity: 1 }, { opacity: 0 }], {
-        duration: 120,
-        easing: EASE.out,
-      })
+    ? runAnim(cardEl, [{ opacity: 1 }, { opacity: 0 }], { duration: 90, easing: EASE.away })
     : runAnim(
         cardEl,
         [
-          {
-            opacity: 1,
-            transform: "perspective(650px) rotateX(0deg) scale(1)",
-          },
-          {
-            opacity: 0,
-            transform: "perspective(650px) rotateX(-12deg) scale(0.88)",
-          },
+          { opacity: 1, transform: "translate3d(0, 0, 0) scale(1)" },
+          { opacity: 0, transform: "translate3d(0, 10px, 0) scale(0.93)" },
         ],
-        { duration: 190, easing: EASE.away }
+        { duration: 140, easing: EASE.away }
       );
 
   const waitFor = cardAnim || backAnim;
@@ -253,99 +197,18 @@ export function animateDialogClose(backdropEl, cardEl) {
   );
 }
 
-/* ==================== POPOVER (Trigger-anchored spring.pop) ==================== */
-export function animatePopoverOpen(popoverEl) {
-  if (!popoverEl) return;
-  cancelAnimations(popoverEl);
-  popoverEl.hidden = false;
-  popoverEl.style.transformOrigin = "top right";
-
-  if (isReducedMotion()) {
-    runAnim(popoverEl, [{ opacity: 0 }, { opacity: 1 }], {
-      duration: 120,
-      easing: EASE.out,
-    });
-    return;
-  }
-
-  const sp = getSpringTiming("pop");
-  runAnim(
-    popoverEl,
-    [
-      {
-        opacity: 0,
-        transform: `translate3d(0, -6px, 0) scale(${SCALE.popover})`,
-      },
-      {
-        opacity: 1,
-        transform: "translate3d(0, 0, 0) scale(1)",
-      },
-    ],
-    { duration: sp.durationMs, easing: sp.easing }
-  );
-}
-
-export function animatePopoverClose(popoverEl) {
-  if (!popoverEl || popoverEl.hidden) return Promise.resolve();
-  cancelAnimations(popoverEl);
-
-  const anim = isReducedMotion()
-    ? runAnim(popoverEl, [{ opacity: 1 }, { opacity: 0 }], {
-        duration: 100,
-        easing: EASE.out,
-      })
-    : runAnim(
-        popoverEl,
-        [
-          {
-            opacity: 1,
-            transform: "translate3d(0, 0, 0) scale(1)",
-          },
-          {
-            opacity: 0,
-            transform: `translate3d(0, -4px, 0) scale(${SCALE.menu})`,
-          },
-        ],
-        { duration: 150, easing: EASE.out }
-      );
-
-  if (!anim) {
-    popoverEl.hidden = true;
-    return Promise.resolve();
-  }
-  return anim.finished.then(
-    () => {
-      popoverEl.hidden = true;
-      cancelAnimations(popoverEl);
-    },
-    () => {
-      popoverEl.hidden = true;
-    }
-  );
-}
-
-/* ==================== TOAST (Animate UI toast.md recipe) ==================== */
 export function animateToastEnter(toastEl) {
   if (!toastEl) return;
   if (isReducedMotion()) {
-    runAnim(toastEl, [{ opacity: 0 }, { opacity: 1 }], {
-      duration: 150,
-      easing: EASE.out,
-    });
+    runAnim(toastEl, [{ opacity: 0 }, { opacity: 1 }], { duration: 110, easing: EASE.out });
     return;
   }
   const sp = getSpringTiming("toast");
   runAnim(
     toastEl,
     [
-      {
-        opacity: 0,
-        transform: `translate3d(0, 18px, 0) scale(${SCALE.toast})`,
-      },
-      {
-        opacity: 1,
-        transform: "translate3d(0, 0, 0) scale(1)",
-      },
+      { opacity: 0, transform: `translate3d(0, 16px, 0) scale(${SCALE.toast})` },
+      { opacity: 1, transform: "translate3d(0, 0, 0) scale(1)" },
     ],
     { duration: sp.durationMs, easing: sp.easing }
   );
@@ -355,118 +218,74 @@ export function animateToastExit(toastEl) {
   if (!toastEl) return Promise.resolve();
   cancelAnimations(toastEl);
   const anim = isReducedMotion()
-    ? runAnim(toastEl, [{ opacity: 1 }, { opacity: 0 }], {
-        duration: 120,
-        easing: EASE.out,
-      })
+    ? runAnim(toastEl, [{ opacity: 1 }, { opacity: 0 }], { duration: 100, easing: EASE.away })
     : runAnim(
         toastEl,
         [
-          {
-            opacity: 1,
-            transform: "translate3d(0, 0, 0) scale(1)",
-          },
-          {
-            opacity: 0,
-            transform: "translate3d(0, 10px, 0) scale(0.95)",
-          },
+          { opacity: 1, transform: "translate3d(0, 0, 0) scale(1)" },
+          { opacity: 0, transform: "translate3d(0, 8px, 0) scale(0.95)" },
         ],
-        { duration: 180, easing: EASE.away }
+        { duration: 140, easing: EASE.away }
       );
   if (!anim) return Promise.resolve();
-  return anim.finished.then(
-    () => {},
-    () => {}
+  return anim.finished.then(() => {}, () => {});
+}
+
+export function animateMascotHop(el) {
+  if (!el || isReducedMotion()) return;
+  runAnim(
+    el,
+    [
+      { transform: "translate3d(0, 0, 0) scale(1, 1)" },
+      { transform: "translate3d(0, 3px, 0) scale(1.1, 0.88)", offset: 0.18 },
+      { transform: "translate3d(0, -12px, 0) scale(0.94, 1.09) rotate(-4deg)", offset: 0.52 },
+      { transform: "translate3d(0, 2px, 0) scale(1.04, 0.96) rotate(2deg)", offset: 0.8 },
+      { transform: "translate3d(0, 0, 0) scale(1, 1) rotate(0deg)" },
+    ],
+    { duration: 360, easing: EASE.out, fill: "none" }
   );
 }
 
-/* ==================== PAGE VIEW TRANSITIONS (Animate UI route.md) ==================== */
-let pageTransitionActive = false;
-
 export function runPageTransition({ direction = "forward", updateDom, nextViewEl }) {
-  const canVt =
-    typeof document !== "undefined" &&
-    typeof document.startViewTransition === "function" &&
-    !isReducedMotion() &&
-    !pageTransitionActive;
-
-  if (!canVt) {
-    updateDom();
-    if (nextViewEl && !isReducedMotion()) {
-      const dx = direction === "back" ? -28 : direction === "forward" ? 28 : 0;
-      const dy = direction === "zoom" ? 18 : 0;
-      const startScale = direction === "zoom" ? 0.955 : 0.982;
-      runAnim(
-        nextViewEl,
-        [
-          {
-            opacity: 0,
-            transform: `perspective(1200px) translate3d(${dx}px, ${dy}px, -24px) scale(${startScale})`,
-          },
-          {
-            opacity: 1,
-            transform: "perspective(1200px) translate3d(0, 0, 0) scale(1)",
-          },
-        ],
-        { duration: 340, easing: EASE.out }
-      );
-    }
-    return;
-  }
-
-  pageTransitionActive = true;
-  document.documentElement.dataset.pageTransition = direction;
-
-  let vt;
-  try {
-    vt = document.startViewTransition(() => {
-      updateDom();
-    });
-  } catch {
-    delete document.documentElement.dataset.pageTransition;
-    pageTransitionActive = false;
-    updateDom();
-    return;
-  }
-
-  vt.finished.finally(() => {
-    delete document.documentElement.dataset.pageTransition;
-    pageTransitionActive = false;
-  });
+  updateDom();
+  if (!nextViewEl || isReducedMotion()) return;
+  cancelAnimations(nextViewEl);
+  const dx = direction === "back" ? -20 : direction === "forward" ? 20 : 0;
+  const dy = direction === "zoom" ? 12 : 0;
+  runAnim(
+    nextViewEl,
+    [
+      { opacity: 0.01, transform: `translate3d(${dx}px, ${dy}px, 0)` },
+      { opacity: 1, transform: "translate3d(0, 0, 0)" },
+    ],
+    { duration: 210, easing: EASE.out, fill: "none" }
+  );
 }
 
-/* ==================== CIRCULAR THEME IRIS TRANSITION ==================== */
 export function runThemeIrisTransition(originX, originY, applyThemeFn) {
   const canVt =
     typeof document !== "undefined" &&
     typeof document.startViewTransition === "function" &&
     !isReducedMotion();
-
   if (!canVt) {
     applyThemeFn();
     return;
   }
-
   const x = Number.isFinite(originX) ? originX : window.innerWidth / 2;
   const y = Number.isFinite(originY) ? originY : 40;
   const maxR = Math.hypot(
     Math.max(x, window.innerWidth - x),
     Math.max(y, window.innerHeight - y)
   );
-
   document.documentElement.dataset.themeTransition = "iris";
-
   let vt;
   try {
-    vt = document.startViewTransition(() => {
-      applyThemeFn();
-    });
+    vt = document.startViewTransition(() => applyThemeFn());
   } catch {
     delete document.documentElement.dataset.themeTransition;
     applyThemeFn();
     return;
   }
-
   vt.ready
     .then(() => {
       document.documentElement.animate(
@@ -476,21 +295,15 @@ export function runThemeIrisTransition(originX, originY, applyThemeFn) {
             `circle(${maxR.toFixed(1)}px at ${x}px ${y}px)`,
           ],
         },
-        {
-          duration: 560,
-          easing: EASE.resize,
-          pseudoElement: "::view-transition-new(root)",
-        }
+        { duration: 360, easing: EASE.out, pseudoElement: "::view-transition-new(root)" }
       );
     })
     .catch(() => {});
-
   vt.finished.finally(() => {
     delete document.documentElement.dataset.themeTransition;
   });
 }
 
-/* ==================== CARD FOLLOW-THROUGH CHOREOGRAPHY ==================== */
 export function animateCardFollowThrough(cardRootEl) {
   if (!cardRootEl || isReducedMotion()) return;
   const parts = cardRootEl.querySelectorAll(
@@ -498,16 +311,16 @@ export function animateCardFollowThrough(cardRootEl) {
   );
   let idx = 0;
   for (const el of parts) {
-    if (idx > 5) break;
+    if (idx > 4) break;
     runAnim(
       el,
       [
-        { opacity: 0.01, transform: "translate3d(0, 10px, 0)" },
+        { opacity: 0.01, transform: "translate3d(0, 8px, 0)" },
         { opacity: 1, transform: "translate3d(0, 0, 0)" },
       ],
       {
-        duration: 280,
-        delay: 40 + idx * 24,
+        duration: 190,
+        delay: 24 + idx * 18,
         easing: EASE.out,
         fill: "backwards",
       }

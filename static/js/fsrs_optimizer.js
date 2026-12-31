@@ -1,22 +1,20 @@
 /**
- * Personal FSRS-6 Parameter Optimizer (in-browser, zero dependencies).
- * Minimizes L2-regularized binary cross-entropy log-loss over user review history
- * using central finite-difference Adam updates clamped to official FSRS-6 bounds.
+ * Personal FSRS-7 (34-Parameter Dual-Stability) Optimizer (in-browser, zero deps).
+ * Minimizes recency-weighted, L2-regularized binary cross-entropy log-loss over
+ * the exact dual-trace [S_long, S_short, D] recurrence using central finite-difference
+ * Adam (beta1 = 0.70, beta2 = 0.98) clamped by FSRS7ParameterClipper bounds & monotonicity.
  */
 
 import {
-  FSRS6_BOUNDS,
-  FSRS6_DEFAULT_WEIGHTS,
-  initDifficulty,
-  initStability,
+  FSRS7_BOUNDS,
+  FSRS7_DEFAULT_WEIGHTS,
+  FSRS7_L2_SIGMA,
+  initDualState,
   MS_PER_DAY,
-  nextDifficulty,
-  nextForgetStability,
-  nextRecallStability,
   normalizeWeights,
   RATING,
   retrievability,
-  shortTermStability,
+  stepDualState,
 } from "./fsrs.js";
 
 function clamp(v, min, max) {
@@ -25,14 +23,21 @@ function clamp(v, min, max) {
 
 export function extractTrainingSequences(reviewLogs) {
   const byCard = new Map();
+  let minTs = Infinity;
+  let maxTs = 0;
+
   for (const log of reviewLogs || []) {
     if (!log || !log.cardId || !log.reviewedAt) continue;
     const rating = Number(log.rating);
-    if (rating < 1 || rating > 4) continue;
+    const ts = Number(log.reviewedAt);
+    if (rating < 1 || rating > 4 || !Number.isFinite(ts)) continue;
+    if (ts < minTs) minTs = ts;
+    if (ts > maxTs) maxTs = ts;
     if (!byCard.has(log.cardId)) byCard.set(log.cardId, []);
-    byCard.get(log.cardId).push({ rating, reviewedAt: Number(log.reviewedAt) });
+    byCard.get(log.cardId).push({ rating, reviewedAt: ts });
   }
 
+  const span = Math.max(1, maxTs - minTs);
   const sequences = [];
   let sampleCount = 0;
 
@@ -43,7 +48,8 @@ export function extractTrainingSequences(reviewLogs) {
     for (let i = 0; i < logs.length; i++) {
       const deltaDays =
         i === 0 ? 0 : Math.max(0, (logs[i].reviewedAt - logs[i - 1].reviewedAt) / MS_PER_DAY);
-      seq.push({ rating: logs[i].rating, deltaDays });
+      const recency = 0.65 + 0.35 * ((logs[i].reviewedAt - minTs) / span);
+      seq.push({ rating: logs[i].rating, deltaDays, recency });
       if (i > 0) sampleCount += 1;
     }
     sequences.push(seq);
@@ -52,9 +58,10 @@ export function extractTrainingSequences(reviewLogs) {
   return { sequences, sampleCount };
 }
 
-export function evaluateWeights(sequences, rawWeights = FSRS6_DEFAULT_WEIGHTS) {
+export function evaluateWeights(sequences, rawWeights = FSRS7_DEFAULT_WEIGHTS, useRecency = false) {
   const w = normalizeWeights(rawWeights);
   let totalLoss = 0;
+  let totalWeight = 0;
   let sampleCount = 0;
   const binPred = new Array(10).fill(0);
   const binTrue = new Array(10).fill(0);
@@ -62,14 +69,15 @@ export function evaluateWeights(sequences, rawWeights = FSRS6_DEFAULT_WEIGHTS) {
 
   for (const seq of sequences) {
     if (!seq.length) continue;
-    let s = initStability(seq[0].rating, w);
-    let d = initDifficulty(seq[0].rating, w);
+    let state = initDualState(seq[0].rating, w);
 
     for (let i = 1; i < seq.length; i++) {
-      const { rating, deltaDays } = seq[i];
-      const p = clamp(retrievability(deltaDays, s, w), 1e-6, 1 - 1e-6);
+      const { rating, deltaDays, recency = 1 } = seq[i];
+      const p = clamp(retrievability(deltaDays, state, w), 1e-6, 1 - 1e-6);
       const y = rating === RATING.AGAIN ? 0 : 1;
-      totalLoss += -(y * Math.log(p) + (1 - y) * Math.log(1 - p));
+      const sampleW = useRecency ? recency : 1.0;
+      totalLoss += sampleW * -(y * Math.log(p) + (1 - y) * Math.log(1 - p));
+      totalWeight += sampleW;
       sampleCount += 1;
 
       const bin = Math.min(9, Math.floor(p * 10));
@@ -77,18 +85,11 @@ export function evaluateWeights(sequences, rawWeights = FSRS6_DEFAULT_WEIGHTS) {
       binTrue[bin] += y;
       binCount[bin] += 1;
 
-      d = nextDifficulty(d, rating, w);
-      if (deltaDays < 1) {
-        s = shortTermStability(s, rating, w);
-      } else if (rating === RATING.AGAIN) {
-        s = nextForgetStability(d, s, p, w);
-      } else {
-        s = nextRecallStability(d, s, p, rating, w);
-      }
+      state = stepDualState(state, deltaDays, rating, w);
     }
   }
 
-  if (sampleCount === 0) {
+  if (sampleCount === 0 || totalWeight <= 0) {
     return { logLoss: 0, rmse: 0, sampleCount: 0 };
   }
 
@@ -100,18 +101,18 @@ export function evaluateWeights(sequences, rawWeights = FSRS6_DEFAULT_WEIGHTS) {
   }
 
   return {
-    logLoss: totalLoss / sampleCount,
+    logLoss: totalLoss / totalWeight,
     rmse: Math.sqrt(sqErrWeighted / sampleCount),
     sampleCount,
   };
 }
 
-function regularizedObjective(sequences, w, regLambda) {
-  const { logLoss } = evaluateWeights(sequences, w);
+function regularizedObjective(sequences, w, regLambda, useRecency) {
+  const { logLoss } = evaluateWeights(sequences, w, useRecency);
   let reg = 0;
-  for (let k = 0; k < 21; k++) {
-    const scale = Math.max(0.25, Math.abs(FSRS6_DEFAULT_WEIGHTS[k]));
-    const diff = (w[k] - FSRS6_DEFAULT_WEIGHTS[k]) / scale;
+  for (let k = 0; k < 34; k++) {
+    const sigma = FSRS7_L2_SIGMA[k];
+    const diff = (w[k] - FSRS7_DEFAULT_WEIGHTS[k]) / sigma;
     reg += diff * diff;
   }
   return logLoss + regLambda * reg;
@@ -119,14 +120,15 @@ function regularizedObjective(sequences, w, regLambda) {
 
 export function optimizeFsrsParameters(
   reviewLogs,
-  currentWeights = FSRS6_DEFAULT_WEIGHTS,
+  currentWeights = FSRS7_DEFAULT_WEIGHTS,
   options = {}
 ) {
   const minSamples = options.minSamples ?? 30;
-  const iterations = options.iterations ?? 32;
+  const iterations = options.iterations ?? 26;
+  const useRecency = options.useRecency !== false;
   const startW = normalizeWeights(currentWeights);
   const { sequences, sampleCount } = extractTrainingSequences(reviewLogs);
-  const before = evaluateWeights(sequences, startW);
+  const before = evaluateWeights(sequences, startW, false);
 
   if (sampleCount < minSamples) {
     return {
@@ -140,25 +142,26 @@ export function optimizeFsrsParameters(
     };
   }
 
-  const regLambda = 0.008 / Math.sqrt(sampleCount);
-  const w = [...startW];
+  // Scaled L2 prior mirroring PENALTY_W_L2 = 0.3333 / sampleCount
+  const regLambda = 0.006 / Math.sqrt(sampleCount);
+  let w = [...startW];
   let bestW = [...startW];
-  let bestObj = regularizedObjective(sequences, w, regLambda);
+  let bestObj = regularizedObjective(sequences, w, regLambda, useRecency);
   let bestEval = before;
 
-  const m = new Array(21).fill(0);
-  const v = new Array(21).fill(0);
-  const beta1 = 0.9;
-  const beta2 = 0.999;
+  const m = new Array(34).fill(0);
+  const v = new Array(34).fill(0);
+  const beta1 = 0.7;
+  const beta2 = 0.98;
   const epsAdam = 1e-8;
 
   for (let iter = 1; iter <= iterations; iter++) {
-    const lr = 0.055 * (1 - (iter - 1) / (iterations * 1.15));
-    const grad = new Array(21).fill(0);
+    const lr = 0.042 * (1 - (iter - 1) / (iterations * 1.15));
+    const grad = new Array(34).fill(0);
 
-    for (let k = 0; k < 21; k++) {
-      const [lo, hi] = FSRS6_BOUNDS[k];
-      const h = Math.min(1e-3, (hi - lo) * 0.01);
+    for (let k = 0; k < 34; k++) {
+      const [lo, hi] = FSRS7_BOUNDS[k];
+      const h = Math.min(1e-3, (hi - lo) * 0.008);
       const orig = w[k];
       const wPlus = clamp(orig + h, lo, hi);
       const wMinus = clamp(orig - h, lo, hi);
@@ -166,15 +169,15 @@ export function optimizeFsrsParameters(
       if (span <= 0) continue;
 
       w[k] = wPlus;
-      const fPlus = regularizedObjective(sequences, w, regLambda);
+      const fPlus = regularizedObjective(sequences, w, regLambda, useRecency);
       w[k] = wMinus;
-      const fMinus = regularizedObjective(sequences, w, regLambda);
+      const fMinus = regularizedObjective(sequences, w, regLambda, useRecency);
       w[k] = orig;
       grad[k] = (fPlus - fMinus) / span;
     }
 
-    for (let k = 0; k < 21; k++) {
-      const [lo, hi] = FSRS6_BOUNDS[k];
+    for (let k = 0; k < 34; k++) {
+      const [lo, hi] = FSRS7_BOUNDS[k];
       m[k] = beta1 * m[k] + (1 - beta1) * grad[k];
       v[k] = beta2 * v[k] + (1 - beta2) * grad[k] * grad[k];
       const mHat = m[k] / (1 - Math.pow(beta1, iter));
@@ -182,18 +185,19 @@ export function optimizeFsrsParameters(
       const step = (lr * mHat) / (Math.sqrt(vHat) + epsAdam);
       w[k] = clamp(w[k] - step, lo, hi);
     }
+    w = normalizeWeights(w);
 
-    const curObj = regularizedObjective(sequences, w, regLambda);
+    const curObj = regularizedObjective(sequences, w, regLambda, useRecency);
     if (curObj < bestObj) {
       bestObj = curObj;
       bestW = [...w];
-      bestEval = evaluateWeights(sequences, bestW);
+      bestEval = evaluateWeights(sequences, bestW, false);
     }
   }
 
   const improved = bestEval.logLoss < before.logLoss - 1e-5;
-  const chosen = (improved ? bestW : startW).map((x) => Number(x.toFixed(4)));
-  const finalEval = improved ? evaluateWeights(sequences, chosen) : before;
+  const chosen = normalizeWeights(improved ? bestW : startW).map((x) => Number(x.toFixed(4)));
+  const finalEval = improved ? evaluateWeights(sequences, chosen, false) : before;
 
   return {
     ok: true,
