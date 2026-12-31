@@ -174,7 +174,7 @@ def push_to_github(
         token,
         {"tree": tree_entries},
     )
-    commit_msg = "Deploy LexiVault FSRS-7 Pixel for Render" if not repo_exists else "Update LexiVault FSRS-7 Pixel"
+    commit_msg = "Deploy Torisfl for Render" if not repo_exists else "Update Torisfl"
     new_commit = _gh_request(
         "POST",
         f"/repos/{owner}/{repo_name}/git/commits",
@@ -203,7 +203,7 @@ def main() -> int:
     parser.add_argument("--private", action="store_true", help="Create as private repository")
     args = parser.parse_args()
 
-    print("=== Đưa LexiVault lên GitHub & Render (Không cần cài Git) ===\n")
+    print("=== Đưa Torisfl lên GitHub & Render (Không cần cài Git) ===\n")
     token = sanitize_token(args.token)
     if not token:
         clip = _try_get_clipboard_token()

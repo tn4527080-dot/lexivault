@@ -58,9 +58,23 @@ export function normalizeThemeId(themeId) {
   return "tid";
 }
 
+const VALID_HERO_CAT_MODES = new Set([
+  "random",
+  "yarn",
+  "butterfly",
+  "nap",
+  "scholar",
+  "fishbox",
+]);
+
+export function normalizeHeroCatMode(mode) {
+  return VALID_HERO_CAT_MODES.has(mode) ? mode : "random";
+}
+
 export function defaultSettings() {
   return {
     theme: "tid",
+    heroCatMode: "random",
     enablePixelCursor: true,
     enablePixelBursts: true,
     audioAccent: "us",
@@ -78,7 +92,7 @@ export function defaultSettings() {
     maxInterval: 36500,
     keybindings: { ...DEFAULT_KEYBINDINGS },
     srsReviewFormats: [...SRS_REVIEW_FORMATS],
-    highScores: { rain: 0, match: 0, scramble: 0 },
+    highScores: { rain: 0, catcher: 0, match: 0, scramble: 0 },
     updatedAt: 0,
   };
 }
@@ -159,6 +173,7 @@ export function mergeSnapshots(a, b) {
   const hsB = setB.highScores || {};
   const highScores = {
     rain: Math.max(safeNum(hsA.rain), safeNum(hsB.rain)),
+    catcher: Math.max(safeNum(hsA.catcher), safeNum(hsB.catcher)),
     match: Math.max(safeNum(hsA.match), safeNum(hsB.match)),
     scramble: Math.max(safeNum(hsA.scramble), safeNum(hsB.scramble)),
   };
@@ -169,6 +184,7 @@ export function mergeSnapshots(a, b) {
     ...loserSet,
     ...winnerSet,
     theme: normalizeThemeId(winnerSet.theme ?? loserSet.theme),
+    heroCatMode: normalizeHeroCatMode(winnerSet.heroCatMode ?? loserSet.heroCatMode),
     enablePixelCursor: (winnerSet.enablePixelCursor ?? loserSet.enablePixelCursor) !== false,
     enablePixelBursts: (winnerSet.enablePixelBursts ?? loserSet.enablePixelBursts) !== false,
     audioVolume,
@@ -855,7 +871,7 @@ export function updateSettings(partial) {
     relearningSteps: normalizeSteps(partial.relearningSteps || state.settings.relearningSteps, RELEARNING_STEPS_MIN),
     keybindings: normalizeKeybindings(partial.keybindings || state.settings.keybindings),
     highScores: {
-      ...(state.settings.highScores || { rain: 0, match: 0, scramble: 0 }),
+      ...(state.settings.highScores || { rain: 0, catcher: 0, match: 0, scramble: 0 }),
       ...(partial.highScores || {}),
     },
     updatedAt: Date.now(),

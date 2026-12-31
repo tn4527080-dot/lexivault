@@ -88,7 +88,6 @@ export function initAmbient3DScene() {
   readPalette();
 
   const particles = [];
-  const rings = [];
   const MAX_PARTICLES = 96;
 
   statsGetterFn = () => ({ isSleeping: rafId === 0, framesDrawn });
@@ -184,24 +183,7 @@ export function initAmbient3DScene() {
     ctx.imageSmoothingEnabled = false;
     framesDrawn += 1;
 
-    // Stepped 8-bit square shockwave rings
-    for (let i = rings.length - 1; i >= 0; i--) {
-      const r = rings[i];
-      r.age += dt;
-      if (r.age >= r.life) {
-        rings.splice(i, 1);
-        continue;
-      }
-      const t = r.age / r.life;
-      const easeOut = 1 - Math.pow(1 - t, 3);
-      const half = Math.round(r.r0 + (r.rMax - r.r0) * easeOut);
-      ctx.globalAlpha = (1 - t) * 0.65;
-      ctx.strokeStyle = r.color;
-      ctx.lineWidth = 3;
-      ctx.strokeRect(Math.round(r.x - half), Math.round(r.y - half), half * 2, half * 2);
-    }
-
-    // Crisp 8-bit pixel confetti squares & pixel '+' sparkles
+    // Crisp 8-bit pixel confetti squares & pixel '+' sparkles (no hollow square shockwave ring)
     const drag = Math.pow(0.08, dt);
     for (let i = particles.length - 1; i >= 0; i--) {
       const p = particles[i];
@@ -245,7 +227,7 @@ export function initAmbient3DScene() {
     const dt = lastTs > 0 ? Math.min(0.05, Math.max(0.0005, (tsMs - lastTs) * 0.001)) : 1 / 120;
     lastTs = tsMs;
     renderFrame(dt);
-    if (particles.length > 0 || rings.length > 0) {
+    if (particles.length > 0) {
       rafId = requestAnimationFrame(loop);
     } else {
       ctx.clearRect(0, 0, width, height);
@@ -265,18 +247,6 @@ export function initAmbient3DScene() {
     const cx = Number.isFinite(x) ? x : width / 2;
     const cy = Number.isFinite(y) ? y : height * 0.42;
     const spec = getSpec(options.preset || "flip", options.count);
-
-    if (options.ring !== false) {
-      rings.push({
-        x: cx,
-        y: cy,
-        r0: 14,
-        rMax: spec.ringSize,
-        age: 0,
-        life: 0.34,
-        color: spec.colors[0],
-      });
-    }
 
     for (let i = 0; i < spec.count; i++) {
       const angle = (i / spec.count) * Math.PI * 2 + (Math.random() - 0.5) * 0.45;
@@ -315,7 +285,6 @@ export function initAmbient3DScene() {
     reducedMotion = Boolean(e.matches);
     if (reducedMotion) {
       particles.length = 0;
-      rings.length = 0;
       if (rafId) {
         cancelAnimationFrame(rafId);
         rafId = 0;

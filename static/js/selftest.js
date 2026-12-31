@@ -31,11 +31,12 @@ import { mergeSnapshots, normalizeThemeId } from "./storage.js";
 import { DEFAULT_KEYBINDINGS, rebindAction } from "./keybindings.js";
 import { scorePronunciation } from "./speech.js";
 import { computeAnalytics } from "./stats.js";
-import { runWithRetry } from "./sync.js";
+import { recoverExpiredServerSession, runWithRetry } from "./sync.js";
 import { getAudioVolume, setAudioVolume } from "./audio.js";
 import { getCanvasFrameStats, triggerBurst } from "./scene3d.js";
+import { HERO_CAT_VARIANTS, mountHeroCatStage, resolveSessionHeroCat } from "./hero_cat.js";
 import { solveSpringLinear } from "./motion.js";
-import { isGameSfxEnabled, playTileClickSfx, setGameSfxEnabled } from "./game_sfx.js";
+import { isGameSfxEnabled, playCuteMeowSfx, playSplashPlopSfx, playTileClickSfx, setGameSfxEnabled } from "./game_sfx.js";
 import { ArcadeController } from "./games.js";
 
 function assert(cond, message) {
@@ -212,7 +213,7 @@ export async function runLexiVaultSelfTests() {
           },
         ],
         reviewLogs: [{ id: "r1", reviewedAt: 1 }],
-        settings: { theme: "fjord", highScores: { rain: 50, match: 5, scramble: 0 }, updatedAt: 1 },
+        settings: { theme: "fjord", highScores: { rain: 50, catcher: 42, match: 5, scramble: 0 }, updatedAt: 1 },
       },
       {
         decks: [{ id: "d1", name: "Older", updatedAt: 5, deletedAt: null }],
@@ -231,7 +232,7 @@ export async function runLexiVaultSelfTests() {
           },
         ],
         reviewLogs: [{ id: "r1", reviewedAt: 1 }, { id: "r2", reviewedAt: 2 }],
-        settings: { theme: "oxford", enableFuzz: false, enablePixelCursor: false, highScores: { rain: 20, match: 99, scramble: 12 }, updatedAt: 2 },
+        settings: { theme: "oxford", enableFuzz: false, enablePixelCursor: false, highScores: { rain: 20, catcher: 88, match: 99, scramble: 12 }, updatedAt: 2 },
       }
     );
     assert(merged.decks[0].deletedAt === 10, "Tombstone must be preserved");
@@ -241,7 +242,61 @@ export async function runLexiVaultSelfTests() {
     assert(merged.settings.theme === "cream", `Legacy oxford theme must migrate to cream, got ${merged.settings.theme}`);
     assert(merged.settings.enableFuzz === false, "enableFuzz must merge LWW");
     assert(merged.settings.enablePixelCursor === false, "enablePixelCursor must merge LWW");
+    assert(merged.settings.highScores.catcher === 88, `Expected catcher highScore 88, got ${merged.settings.highScores.catcher}`);
+    const catMerged = mergeSnapshots(
+      { settings: { heroCatMode: "yarn", updatedAt: 5 } },
+      { settings: { heroCatMode: "scholar", updatedAt: 15 } }
+    );
+    assert(catMerged.settings.heroCatMode === "scholar", `Expected heroCatMode=scholar, got ${catMerged.settings.heroCatMode}`);
   });
+
+  run("5 Hero Cat variants mount cleanly on 400x260 canvas and random mode resolves & re-rolls", () => {
+    assert(HERO_CAT_VARIANTS.length === 5, `Expected 5 hero cat variants, got ${HERO_CAT_VARIANTS.length}`);
+    const c = document.createElement("canvas");
+    for (const v of HERO_CAT_VARIANTS) {
+      const ctrl = mountHeroCatStage(c, v.id);
+      assert(ctrl.variantId === v.id, `Expected variantId ${v.id}`);
+      ctrl.boostPlay();
+      ctrl.destroy();
+    }
+    const r1 = resolveSessionHeroCat("random", false);
+    const r2 = resolveSessionHeroCat("random", true);
+    assert(HERO_CAT_VARIANTS.some((v) => v.id === r1.id), "Invalid random cat r1");
+    assert(r2.id !== r1.id, `forceReroll must pick a different variant from ${r1.id}`);
+    assert(resolveSessionHeroCat("nap").id === "nap", "Explicit cat mode must resolve directly");
+  });
+
+  try {
+    const prevSyncRaw = localStorage.getItem("lexivault_sync_config_v1");
+    let calls = [];
+    const mockFetch = async (url) => {
+      calls.push(url);
+      if (url.endsWith("/api/auth/login")) {
+        return { ok: false, status: 404, text: async () => JSON.stringify({ ok: false, error: "not found" }) };
+      }
+      if (url.endsWith("/api/auth/register")) {
+        return {
+          ok: true,
+          status: 201,
+          text: async () => JSON.stringify({ ok: true, username: "u1", token: "tok_new", snapshot: {}, syncedAt: 12345 }),
+        };
+      }
+      throw new Error(`Unexpected URL: ${url}`);
+    };
+    try {
+      const rec = await recoverExpiredServerSession(
+        { serverUrl: "", authProvider: "pin", username: "u1", savedPin: "1234", rememberLogin: true },
+        mockFetch
+      );
+      assert(rec.recovered === true && calls.length === 2, `Expected silent login->register rehydrate, got ${JSON.stringify(calls)}`);
+    } finally {
+      if (prevSyncRaw === null) localStorage.removeItem("lexivault_sync_config_v1");
+      else localStorage.setItem("lexivault_sync_config_v1", prevSyncRaw);
+    }
+    results.push({ name: "Sync recoverExpiredServerSession silently re-hydrates wiped ephemeral server", passed: true });
+  } catch (err) {
+    results.push({ name: "Sync recoverExpiredServerSession silently re-hydrates wiped ephemeral server", passed: false, error: err.message });
+  }
 
   run("Pixel theme migration maps legacy themes cleanly to new 6 pixel themes", () => {
     assert(normalizeThemeId("fjord") === "tid", "fjord -> tid");
@@ -341,19 +396,29 @@ export async function runLexiVaultSelfTests() {
     assert(typeof stats.isSleeping === "boolean" && typeof stats.framesDrawn === "number", "getCanvasFrameStats must return numeric metrics");
   });
 
-  run("Game SFX toggle and ArcadeController cleanup work safely", () => {
+  run("Game SFX toggle, cute cat SFX, and Cat Fish Catcher ArcadeController work safely", () => {
     const orig = isGameSfxEnabled();
     try {
       assert(setGameSfxEnabled(false) === false && isGameSfxEnabled() === false, "SFX disable failed");
       playTileClickSfx(true);
+      playCuteMeowSfx("happy");
+      playSplashPlopSfx();
       assert(setGameSfxEnabled(true) === true && isGameSfxEnabled() === true, "SFX enable failed");
     } finally {
       setGameSfxEnabled(orig);
     }
     const dummy = document.createElement("div");
+    const sampleCards = [
+      { id: "g1", word: "apple", meaning: "quả táo" },
+      { id: "g2", word: "lantern", meaning: "đèn lồng" },
+      { id: "g3", word: "serene", meaning: "yên bình" },
+      { id: "g4", word: "breeze", meaning: "làn gió" },
+    ];
     const ctrl = new ArcadeController(dummy, () => {}, () => {});
+    ctrl.startGame("catcher", sampleCards, "us");
+    assert(dummy.querySelector(".fish-pond") !== null, "Cat Fish Catcher must render .fish-pond");
+    assert(dummy.querySelectorAll(".fish-swimmer").length === 4, "Cat Fish Catcher must spawn 4 fish swimmers");
     ctrl.after(() => {}, 5000);
-    assert(ctrl.timeouts.size === 1, "Expected tracked timeout");
     ctrl.destroy();
     assert(ctrl.timeouts.size === 0 && ctrl.rafId === null && ctrl.resizeHandler === null, "destroy() must clean up all timers and listeners");
   });

@@ -163,7 +163,7 @@ class LexiVaultBackendTests(unittest.TestCase):
         self.assertEqual(card["flashcardSeenCount"], 2)
         self.assertEqual([r["id"] for r in merged["reviewLogs"]], ["r1", "r2"])
         self.assertEqual(merged["settings"]["theme"], "cream")
-        self.assertEqual(merged["settings"]["highScores"], {"rain": 120, "match": 50, "scramble": 30})
+        self.assertEqual(merged["settings"]["highScores"], {"rain": 120, "catcher": 0, "match": 50, "scramble": 30})
 
     def test_xlsx_parser_preserves_column_alignment_with_empty_cells(self) -> None:
         raw = build_minimal_xlsx_with_empty_middle_cell()
@@ -572,6 +572,79 @@ class LexiVaultBackendTests(unittest.TestCase):
         self.assertNotIn("shaderGradient", merged["settings"])
         self.assertNotIn("liquidLogo", merged["settings"])
         self.assertNotIn("glassParams", merged["settings"])
+
+    def test_hero_cat_mode_normalization_and_merge(self) -> None:
+        merged = server.merge_snapshots(
+            {"settings": {"heroCatMode": "yarn", "updatedAt": 10}},
+            {"settings": {"heroCatMode": "butterfly", "updatedAt": 25}},
+        )
+        self.assertEqual(merged["settings"]["heroCatMode"], "butterfly")
+        fallback = server.merge_snapshots(
+            {}, {"settings": {"heroCatMode": "invalid_cat", "updatedAt": 5}}
+        )
+        self.assertEqual(fallback["settings"]["heroCatMode"], "random")
+
+    def test_google_config_and_multi_device_google_login_preserves_token(self) -> None:
+        cid = "1234567890-abcdef.apps.googleusercontent.com"
+        saved = self.db.set_google_client_id(cid)
+        self.assertEqual(saved, cid)
+        self.assertEqual(self.db.get_google_client_id(), cid)
+
+        with self.assertRaises(ValueError):
+            self.db.set_google_client_id("not-a-valid-client-id")
+
+        # Export & import roundtrip preserves google_client_id in meta
+        payload = self.db.export_accounts_payload()
+        self.assertEqual(payload["meta"]["google_client_id"], cid)
+        db2_path = Path(self.tmpdir.name) / "fresh_google_meta.sqlite3"
+        db2 = server.VaultDatabase(db2_path, enable_cloud_backup=False)
+        db2.import_accounts_payload(payload)
+        self.assertEqual(db2.get_google_client_id(), cid)
+
+        # Device 1 (Laptop) signs in with Google
+        profile = {
+            "sub": "109876543210987654321",
+            "email": "learner@gmail.com",
+            "name": "Minh Learner",
+            "picture": "https://lh3.googleusercontent.com/a/avatar",
+            "aud": cid,
+        }
+        res_laptop = self.db.login_with_google(
+            profile,
+            {"decks": [{"id": "d_lap", "name": "Laptop Deck", "createdAt": 1, "updatedAt": 10, "deletedAt": None}]},
+        )
+        self.assertTrue(res_laptop["ok"])
+        self.assertEqual(res_laptop["authProvider"], "google")
+        self.assertEqual(res_laptop["email"], "learner@gmail.com")
+        laptop_token = res_laptop["token"]
+
+        # Device 2 (Phone) signs in with same Google account -> merges decks & keeps same token!
+        res_phone = self.db.login_with_google(
+            profile,
+            {"decks": [{"id": "d_mob", "name": "Mobile Deck", "createdAt": 2, "updatedAt": 20, "deletedAt": None}]},
+        )
+        self.assertEqual(res_phone["token"], laptop_token)
+        deck_ids = {d["id"] for d in res_phone["snapshot"]["decks"]}
+        self.assertEqual(deck_ids, {"d_lap", "d_mob"})
+
+    def test_gist_restore_merges_missing_account_even_when_db_not_empty(self) -> None:
+        # Source backup contains user_a and user_b
+        src_db = server.VaultDatabase(Path(self.tmpdir.name) / "src_multi.sqlite3", enable_cloud_backup=False)
+        reg_a = src_db.register("user_a", "1111")
+        reg_b = src_db.register("user_b", "2222")
+        payload = src_db.export_accounts_payload()
+
+        # Target DB already has user_a (COUNT(*) == 1 > 0), but is missing user_b
+        dst_db = server.VaultDatabase(Path(self.tmpdir.name) / "dst_multi.sqlite3", enable_cloud_backup=False)
+        dst_db.register("user_a", "1111")
+        dst_db._backup_token = "fake_token"
+        dst_db._restore_from_gist_if_empty = lambda: dst_db.import_accounts_payload(payload)  # type: ignore[method-assign]
+
+        # Syncing user_b must trigger Gist merge even though COUNT(*) > 0!
+        res_b = dst_db.sync_by_token(reg_b["token"], None)
+        self.assertTrue(res_b["ok"])
+        self.assertEqual(res_b["username"], "user_b")
+        self.assertEqual(reg_a["username"], "user_a")
 
 
 if __name__ == "__main__":

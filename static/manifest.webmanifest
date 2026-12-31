@@ -1,18 +1,12 @@
 {
-  "name": "LexiVault — Học từ vựng FSRS-7",
-  "short_name": "LexiVault",
-  "description": "Ứng dụng học từ vựng Tiếng Anh chuẩn FSRS-7 (34 tham số), phong cách Pixel TID, phát âm Oxford, 5 chế độ học và 3 mini-game 120 FPS.",
-  "start_url": "/",
+  "name": "Torisfl",
+  "short_name": "Torisfl",
+  "description": "Học từ vựng Tiếng Anh qua thẻ từ, bài tập và trò chơi cùng mèo vàng Torisfl.",
+  "start_url": "./",
   "display": "standalone",
   "background_color": "#fff8eb",
   "theme_color": "#6a8042",
   "icons": [
-    {
-      "src": "./icon.svg",
-      "sizes": "any",
-      "type": "image/svg+xml",
-      "purpose": "any"
-    },
     {
       "src": "./icon-192.png",
       "sizes": "192x192",
@@ -24,6 +18,11 @@
       "sizes": "512x512",
       "type": "image/png",
       "purpose": "any maskable"
+    },
+    {
+      "src": "./icon.svg",
+      "sizes": "any",
+      "type": "image/svg+xml"
     }
   ]
 }

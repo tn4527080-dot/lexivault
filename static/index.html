@@ -3,7 +3,7 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <title>LexiVault — Học từ vựng Tiếng Anh chuẩn FSRS-7</title>
+  <title>Torisfl — Học từ vựng Tiếng Anh</title>
   <meta name="theme-color" content="#6a8042" />
   <link rel="icon" href="./favicon.ico" sizes="any" />
   <link rel="icon" type="image/svg+xml" href="./icon.svg" />
@@ -19,13 +19,12 @@
   <canvas id="ambient3dCanvas" class="ambient-3d-canvas" aria-hidden="true"></canvas>
 
   <header class="app-header">
-    <button type="button" class="brand" id="brandHomeBtn" aria-label="Về trang chủ LexiVault">
+    <button type="button" class="brand" id="brandHomeBtn" aria-label="Về trang chủ Torisfl">
       <span class="brand-mark">
-        <img src="./img/logo-app.webp" alt="LexiVault" width="42" height="42" decoding="async" fetchpriority="high" />
+        <img src="./img/logo-app.webp" alt="Torisfl" width="42" height="42" decoding="async" fetchpriority="high" />
       </span>
       <span class="brand-text">
-        <span class="brand-name">LexiVault</span>
-        <span class="brand-tag">FSRS-7</span>
+        <span class="brand-name">Torisfl</span>
       </span>
     </button>
 
@@ -71,7 +70,6 @@
 
       <div class="section-head" style="margin-top:26px">
         <div>
-          <span class="pixel-eyebrow">02 · KHO TỪ VỰNG</span>
           <h2 class="section-title">Bộ thẻ của bạn</h2>
         </div>
         <div class="row-inline">
@@ -98,20 +96,18 @@
     <section id="viewImport" hidden>
       <div class="tid-page-banner is-pink">
         <div class="tid-banner-copy">
-          <span class="pixel-tag-pill">NHẬP TỪ TỰ ĐỘNG • OXFORD</span>
           <h1 class="tid-banner-title">Nhập bộ từ vựng</h1>
-          <p class="tid-banner-sub">Hỗ trợ .xlsx, .csv, .txt, .json — tự tra phát âm chuẩn &amp; hình ảnh minh họa.</p>
-          <div class="row-inline" style="margin-top:10px">
+          <div class="row-inline" style="margin-top:12px">
             <button type="button" class="btn btn-yellow" id="downloadSampleCsvBtn">
               <svg class="ui-icon" width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" aria-hidden="true"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="7 10 12 15 17 10"/><line x1="12" y1="15" x2="12" y2="3"/></svg>
               Tải mẫu .csv
             </button>
           </div>
         </div>
-        <button type="button" class="mascot-actor is-banner-mascot" data-mascot="import" aria-label="Mascot Nhập từ">
+        <button type="button" class="mascot-actor is-banner-mascot" data-mascot="import" aria-label="Mèo nhập từ Torisfl">
           <span class="mascot-bubble">Thả file vào đây nhé!</span>
           <span class="mascot-circle is-pink">
-            <img src="./img/mascots/mascot-import.webp" alt="Mascot Nhập từ" width="96" height="96" decoding="async" />
+            <img src="./img/mascots/mascot-import.webp" alt="Mèo nhập từ Torisfl" width="96" height="96" decoding="async" />
           </span>
         </button>
       </div>
@@ -187,7 +183,7 @@
 
           <div id="importProgressWrap" hidden style="margin-bottom:14px">
             <div class="unlock-label" style="margin-bottom:6px">
-              <span id="importProgressText">Đang tải từ điển Oxford &amp; định nghĩa...</span>
+              <span id="importProgressText">Đang tra phiên âm &amp; hình ảnh...</span>
               <span id="importProgressPct">0%</span>
             </div>
             <div class="progress-track">
@@ -212,26 +208,18 @@
     <section id="viewArcade" hidden>
       <div class="tid-page-banner is-arcade">
         <div class="tid-banner-copy">
-          <span class="pixel-tag-pill">ARCADE 120 FPS • VỪA CHƠI VỪA ÔN</span>
-          <h1 class="tid-banner-title">Phòng Game Từ Vựng</h1>
-          <div class="row-inline" style="margin-top:10px">
+          <h1 class="tid-banner-title">Góc Trò Chơi</h1>
+          <div class="row-inline" style="margin-top:12px">
             <label for="arcadeDeckSelect" style="font-size:13.5px;font-weight:700;color:#ffffff">Bộ từ:</label>
             <select id="arcadeDeckSelect" class="select arcade-deck-select"></select>
           </div>
         </div>
-        <button type="button" class="mascot-actor is-banner-mascot" data-mascot="arcade" aria-label="Mascot Giải trí">
-          <span class="mascot-bubble">Phá đảo kỷ lục nào!</span>
+        <button type="button" class="mascot-actor is-banner-mascot" data-mascot="arcade" aria-label="Mèo chơi game Torisfl">
+          <span class="mascot-bubble">Chơi cùng mèo vàng nào!</span>
           <span class="mascot-circle is-gold">
-            <img src="./img/mascots/mascot-arcade.webp" alt="Mascot Giải trí" width="96" height="96" decoding="async" />
+            <img src="./img/mascots/mascot-arcade.webp" alt="Mèo chơi game Torisfl" width="96" height="96" decoding="async" />
           </span>
         </button>
-      </div>
-
-      <div class="pixel-ribbon-bar" aria-hidden="true">
-        <span>▶ CHỌN BĂNG GAME</span>
-        <span class="pixel-ribbon-tag">MƯA TỪ VỰNG</span>
-        <span class="pixel-ribbon-tag">LẬT THẺ 3D</span>
-        <span class="pixel-ribbon-tag">NGHE &amp; XẾP CHỮ</span>
       </div>
 
       <div class="games-grid" id="arcadeMenu">
@@ -239,101 +227,126 @@
           <div class="game-cover is-rain" aria-hidden="true">
             <svg class="cover-rain-svg" viewBox="0 0 360 168" preserveAspectRatio="xMidYMid slice" xmlns="http://www.w3.org/2000/svg">
               <defs>
-                <linearGradient id="covRainSky" x1="0" y1="0" x2="0" y2="1">
-                  <stop offset="0%" stop-color="#071124"/>
-                  <stop offset="58%" stop-color="#112445"/>
-                  <stop offset="100%" stop-color="#1b3456"/>
-                </linearGradient>
-                <linearGradient id="covFireTail" x1="0" y1="1" x2="0" y2="0">
-                  <stop offset="0%" stop-color="#fbbf24" stop-opacity="0.95"/>
-                  <stop offset="45%" stop-color="#f97316" stop-opacity="0.55"/>
-                  <stop offset="100%" stop-color="#ef4444" stop-opacity="0"/>
-                </linearGradient>
-                <linearGradient id="covIceTail" x1="0" y1="1" x2="0" y2="0">
-                  <stop offset="0%" stop-color="#e0f2fe" stop-opacity="0.9"/>
-                  <stop offset="50%" stop-color="#38bdf8" stop-opacity="0.45"/>
-                  <stop offset="100%" stop-color="#0284c7" stop-opacity="0"/>
+                <linearGradient id="covPastelSky" x1="0" y1="0" x2="0" y2="1">
+                  <stop offset="0%" stop-color="#c9ecff"/>
+                  <stop offset="68%" stop-color="#e8f7ff"/>
+                  <stop offset="100%" stop-color="#fff8e3"/>
                 </linearGradient>
               </defs>
-              <rect width="360" height="168" fill="url(#covRainSky)"/>
-              <g fill="#f8fafc" opacity="0.72">
-                <rect x="28" y="24" width="3" height="3"/><rect x="72" y="18" width="2" height="2"/>
-                <rect x="132" y="36" width="3" height="3"/><rect x="195" y="15" width="2" height="2"/>
-                <rect x="268" y="28" width="3" height="3"/><rect x="328" y="22" width="2" height="2"/>
-                <rect x="54" y="72" width="2" height="2"/><rect x="310" y="64" width="2" height="2"/>
+              <rect width="360" height="168" fill="url(#covPastelSky)"/>
+              <g fill="#ffffff" opacity="0.92">
+                <rect x="24" y="22" width="42" height="12" rx="4"/><rect x="34" y="14" width="22" height="10" rx="4"/>
+                <rect x="274" y="28" width="48" height="12" rx="4"/><rect x="286" y="20" width="24" height="10" rx="4"/>
               </g>
-              <path d="M0 148 Q58 118 118 134 T238 128 T360 142 L360 168 L0 168 Z" fill="#0b172c"/>
-              <path d="M-20 156 Q180 112 380 156" fill="none" stroke="#38bdf8" stroke-width="2.5"/>
-              <g transform="translate(106 62) rotate(-18)">
-                <path d="M-12 0 L0 -58 L12 0 Z" fill="url(#covFireTail)"/>
-                <circle cx="0" cy="0" r="12" fill="#ea580c" stroke="#15171c" stroke-width="2"/>
+              <circle cx="318" cy="28" r="14" fill="#ffe787" stroke="#15171c" stroke-width="2"/>
+              <path d="M0 132 Q90 116 180 128 T360 122 L360 168 L0 168 Z" fill="#88a84d" stroke="#15171c" stroke-width="2"/>
+              <rect x="0" y="146" width="360" height="22" fill="#6a8042"/>
+              <!-- Yarn balls -->
+              <g transform="translate(96 58)">
+                <path d="M-8 10 Q-22 22 -14 34" fill="none" stroke="#ff7aa2" stroke-width="3" stroke-linecap="round"/>
+                <circle cx="0" cy="0" r="17" fill="#ff7aa2" stroke="#15171c" stroke-width="2.2"/>
+                <path d="M-11 -6 Q0 2 11 -4 M-12 4 Q0 -2 10 8" fill="none" stroke="#b92a5b" stroke-width="2"/>
+                <rect x="-40" y="22" width="80" height="22" rx="7" fill="#ffffff" stroke="#15171c" stroke-width="2"/>
+                <text x="0" y="37" text-anchor="middle" fill="#15171c" font-size="11" font-weight="800" font-family="Be Vietnam Pro, system-ui, sans-serif">kiên trì</text>
               </g>
-              <g transform="translate(262 56) rotate(14)">
-                <path d="M-9 0 L0 -46 L9 0 Z" fill="url(#covIceTail)"/>
-                <polygon points="0,-11 10,-3 7,9 -7,9 -10,-3" fill="#bae6fd" stroke="#15171c" stroke-width="1.5"/>
+              <g transform="translate(262 52)">
+                <path d="M8 10 Q20 20 14 30" fill="none" stroke="#ffc93c" stroke-width="3" stroke-linecap="round"/>
+                <circle cx="0" cy="0" r="16" fill="#ffc93c" stroke="#15171c" stroke-width="2.2"/>
+                <path d="M-10 -5 Q0 2 10 -4 M-10 5 Q0 -1 9 7" fill="none" stroke="#b46a10" stroke-width="2"/>
+                <rect x="-38" y="21" width="76" height="22" rx="7" fill="#ffffff" stroke="#15171c" stroke-width="2"/>
+                <text x="0" y="36" text-anchor="middle" fill="#15171c" font-size="11" font-weight="800" font-family="Be Vietnam Pro, system-ui, sans-serif">ấm áp</text>
               </g>
-              <line x1="180" y1="138" x2="112" y2="68" stroke="#ffc93c" stroke-width="3" stroke-linecap="round"/>
-              <g transform="translate(180 144)">
-                <path d="M-20 8 A20 20 0 0 1 20 8 Z" fill="#1e293b" stroke="#64748b" stroke-width="1.5"/>
-                <circle cx="0" cy="-2" r="6" fill="#38bdf8"/>
-              </g>
-              <g transform="translate(106 91)">
-                <rect x="-39" y="-11" width="78" height="22" rx="6" fill="#081224" stroke="#ffc93c" stroke-width="1.5"/>
-                <text x="0" y="3.8" text-anchor="middle" fill="#f8fafc" font-size="10.5" font-weight="700" font-family="Be Vietnam Pro, system-ui, sans-serif">kiên trì</text>
-              </g>
-              <g transform="translate(262 82)">
-                <rect x="-38" y="-11" width="76" height="22" rx="6" fill="#081224" stroke="#38bdf8" stroke-width="1.5"/>
-                <text x="0" y="3.8" text-anchor="middle" fill="#bae6fd" font-size="10" font-weight="700" font-family="Be Vietnam Pro, system-ui, sans-serif">băng giá</text>
+              <!-- Paw beam -->
+              <line x1="180" y1="128" x2="108" y2="70" stroke="#ffc93c" stroke-width="4" stroke-dasharray="6 5" stroke-linecap="round"/>
+              <!-- Pixel Golden Cat at center meadow -->
+              <g transform="translate(180 132)">
+                <ellipse cx="0" cy="18" rx="22" ry="6" fill="rgba(21,23,28,0.2)"/>
+                <polygon points="-16,-8 -12,-22 -3,-12" fill="#f5a623" stroke="#15171c" stroke-width="2"/>
+                <polygon points="16,-8 12,-22 3,-12" fill="#f5a623" stroke="#15171c" stroke-width="2"/>
+                <rect x="-18" y="-13" width="36" height="28" rx="10" fill="#f5a623" stroke="#15171c" stroke-width="2.2"/>
+                <ellipse cx="0" cy="5" rx="11" ry="8" fill="#fff4d6"/>
+                <circle cx="-7" cy="-2" r="2.6" fill="#15171c"/>
+                <circle cx="7" cy="-2" r="2.6" fill="#15171c"/>
+                <circle cx="-11" cy="3" r="2.4" fill="#ff9bb5"/>
+                <circle cx="11" cy="3" r="2.4" fill="#ff9bb5"/>
+                <polygon points="0,1 -2.5,4 2.5,4" fill="#ff7aa2"/>
               </g>
             </svg>
-            <span class="cover-pill">120 FPS • PHẢN XẠ</span>
+            <span class="cover-pill">PHẢN XẠ</span>
           </div>
           <div class="game-tile-body">
-            <h3>Mưa Từ Vựng</h3>
-            <p>Gõ tiếng Anh bắn thiên thạch, khóa mục tiêu siêu mượt.</p>
+            <h3>Mèo Vồ Cuộn Len</h3>
+            <p>Gõ nhanh tiếng Anh để mèo vàng bắt các cuộn len đang rơi.</p>
             <div class="game-tile-footer">
               <span class="game-record-pill">
                 <svg class="ui-icon" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M6 9H4.5a2.5 2.5 0 0 1 0-5H6"/><path d="M18 9h1.5a2.5 2.5 0 0 0 0-5H18"/><path d="M4 22h16"/><path d="M10 14.66V17c0 .55-.47.98-.97 1.21C7.85 18.75 7 20.24 7 22"/><path d="M14 14.66V17c0 .55.47.98.97 1.21C16.15 18.75 17 20.24 17 22"/><path d="M18 2H6v7a6 6 0 0 0 12 0V2Z"/></svg>
                 <span class="game-record" id="recordRain">Kỷ lục: 0</span>
               </span>
               <button type="button" class="btn btn-arcade game-play-btn" data-game="rain">
-                ▶ PLAY
+                ▶ CHƠI
               </button>
             </div>
           </div>
         </div>
 
-        <div class="game-tile is-match">
-          <div class="game-cover is-match" aria-hidden="true">
-            <div class="cover-match-stage">
-              <div class="cover-card is-back-card">
-                <div class="cover-card-filigree">
-                  <svg width="26" height="26" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><path d="M12 2L14.5 9.5L22 12L14.5 14.5L12 22L9.5 14.5L2 12L9.5 9.5L12 2Z"/></svg>
-                </div>
-              </div>
-              <div class="cover-card is-en-card">
-                <span class="cover-card-tag">ENG</span>
-                <strong>Serendipity</strong>
-                <small>/ˌser.ənˈdɪp.ə.ti/</small>
-              </div>
-              <div class="cover-card is-vi-card">
-                <span class="cover-card-tag is-vi">VI</span>
-                <span class="cover-card-spark">✦</span>
-                <strong>Sự tình cờ<br/>may mắn</strong>
-              </div>
-            </div>
-            <span class="cover-pill">TRÍ NHỚ • 3D</span>
+        <div class="game-tile is-catcher">
+          <div class="game-cover is-catcher" aria-hidden="true">
+            <svg class="cover-rain-svg" viewBox="0 0 360 168" preserveAspectRatio="xMidYMid slice" xmlns="http://www.w3.org/2000/svg">
+              <defs>
+                <linearGradient id="covPondWater" x1="0" y1="0" x2="0" y2="1">
+                  <stop offset="0%" stop-color="#c6f1ff"/>
+                  <stop offset="100%" stop-color="#88dcf7"/>
+                </linearGradient>
+              </defs>
+              <rect width="360" height="58" fill="#fff5d6"/>
+              <rect x="0" y="54" width="360" height="114" fill="url(#covPondWater)"/>
+              <line x1="0" y1="54" x2="360" y2="54" stroke="#15171c" stroke-width="2.5"/>
+              <!-- Wooden dock + fishing cat -->
+              <rect x="18" y="34" width="96" height="24" rx="4" fill="#e5ad5b" stroke="#15171c" stroke-width="2"/>
+              <g transform="translate(64 26)">
+                <polygon points="-13,-4 -10,-16 -2,-8" fill="#f5a623" stroke="#15171c" stroke-width="1.8"/>
+                <polygon points="13,-4 10,-16 2,-8" fill="#f5a623" stroke="#15171c" stroke-width="1.8"/>
+                <rect x="-14" y="-8" width="28" height="22" rx="8" fill="#f5a623" stroke="#15171c" stroke-width="2"/>
+                <circle cx="-5" cy="1" r="2.2" fill="#15171c"/>
+                <circle cx="5" cy="1" r="2.2" fill="#15171c"/>
+                <circle cx="0" cy="4" r="1.8" fill="#ff7aa2"/>
+              </g>
+              <path d="M84 26 Q138 6 184 36" fill="none" stroke="#8a5216" stroke-width="2.8" stroke-linecap="round"/>
+              <line x1="184" y1="36" x2="184" y2="96" stroke="#15171c" stroke-width="1.6" stroke-dasharray="3 3"/>
+              <!-- Lily pad -->
+              <ellipse cx="308" cy="78" rx="22" ry="10" fill="#63b868" stroke="#15171c" stroke-width="2"/>
+              <!-- Swimming Koi Fish 1 (Golden) -->
+              <g transform="translate(184 102)">
+                <polygon points="-32,-10 -20,0 -32,10" fill="#ff9f2e" stroke="#15171c" stroke-width="2"/>
+                <rect x="-20" y="-13" width="44" height="26" rx="12" fill="#ffc93c" stroke="#15171c" stroke-width="2.2"/>
+                <circle cx="13" cy="-3" r="2.5" fill="#15171c"/>
+                <rect x="-34" y="16" width="76" height="22" rx="7" fill="#ffffff" stroke="#15171c" stroke-width="2"/>
+                <text x="4" y="31" text-anchor="middle" fill="#15171c" font-size="11" font-weight="800" font-family="Be Vietnam Pro, system-ui, sans-serif">serenity</text>
+              </g>
+              <!-- Swimming Koi Fish 2 (Pink) -->
+              <g transform="translate(292 128) scale(0.86)">
+                <polygon points="32,-10 20,0 32,10" fill="#ff6b9d" stroke="#15171c" stroke-width="2"/>
+                <rect x="-24" y="-13" width="44" height="26" rx="12" fill="#ff8db5" stroke="#15171c" stroke-width="2.2"/>
+                <circle cx="-13" cy="-3" r="2.5" fill="#15171c"/>
+              </g>
+              <!-- Speech bubble meaning -->
+              <g transform="translate(238 26)">
+                <rect x="-54" y="-14" width="108" height="28" rx="9" fill="#ffffff" stroke="#15171c" stroke-width="2"/>
+                <text x="0" y="4" text-anchor="middle" fill="#15171c" font-size="11.5" font-weight="800" font-family="Be Vietnam Pro, system-ui, sans-serif">sự thanh thản</text>
+              </g>
+            </svg>
+            <span class="cover-pill">NHANH TAY</span>
           </div>
           <div class="game-tile-body">
-            <h3>Lật Thẻ Ghép Cặp</h3>
-            <p>Ghép cặp từ tiếng Anh với nghĩa Việt và ảnh minh họa.</p>
+            <h3>Mèo Câu Cá Vàng</h3>
+            <p>Giúp mèo vàng câu đúng chú cá mang từ tiếng Anh tương ứng.</p>
             <div class="game-tile-footer">
               <span class="game-record-pill">
                 <svg class="ui-icon" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M6 9H4.5a2.5 2.5 0 0 1 0-5H6"/><path d="M18 9h1.5a2.5 2.5 0 0 0 0-5H18"/><path d="M4 22h16"/><path d="M10 14.66V17c0 .55-.47.98-.97 1.21C7.85 18.75 7 20.24 7 22"/><path d="M14 14.66V17c0 .55.47.98.97 1.21C16.15 18.75 17 20.24 17 22"/><path d="M18 2H6v7a6 6 0 0 0 12 0V2Z"/></svg>
-                <span class="game-record" id="recordMatch">Kỷ lục: 0</span>
+                <span class="game-record" id="recordCatcher">Kỷ lục: 0</span>
               </span>
-              <button type="button" class="btn btn-arcade game-play-btn" data-game="match">
-                ▶ PLAY
+              <button type="button" class="btn btn-arcade game-play-btn" data-game="catcher">
+                ▶ CHƠI
               </button>
             </div>
           </div>
@@ -348,27 +361,27 @@
                 <span style="--eh:0.48"></span><span style="--eh:0.72"></span><span style="--eh:0.36"></span>
               </div>
               <div class="cover-tile-row">
-                <span class="cover-ivory-tile" style="--rot:-5deg">L</span>
-                <span class="cover-ivory-tile" style="--rot:3deg">E</span>
-                <span class="cover-ivory-tile" style="--rot:-2deg">X</span>
-                <span class="cover-ivory-tile" style="--rot:6deg">I</span>
+                <span class="cover-ivory-tile" style="--rot:-5deg">T</span>
+                <span class="cover-ivory-tile" style="--rot:3deg">O</span>
+                <span class="cover-ivory-tile" style="--rot:-2deg">R</span>
+                <span class="cover-ivory-tile" style="--rot:5deg">I</span>
               </div>
               <div class="cover-slot-row">
                 <span></span><span></span><span></span><span></span>
               </div>
             </div>
-            <span class="cover-pill">NGHE &amp; ĐÁNH VẦN</span>
+            <span class="cover-pill">NGHE &amp; GHÉP</span>
           </div>
           <div class="game-tile-body">
-            <h3>Nghe &amp; Xếp Chữ</h3>
-            <p>Nghe phát âm Oxford và ghép chữ theo khối phím cơ.</p>
+            <h3>Mèo Nghe &amp; Ghép Chữ</h3>
+            <p>Nghe phát âm và ghép các phím chữ thành từ hoàn chỉnh.</p>
             <div class="game-tile-footer">
               <span class="game-record-pill">
                 <svg class="ui-icon" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M6 9H4.5a2.5 2.5 0 0 1 0-5H6"/><path d="M18 9h1.5a2.5 2.5 0 0 0 0-5H18"/><path d="M4 22h16"/><path d="M10 14.66V17c0 .55-.47.98-.97 1.21C7.85 18.75 7 20.24 7 22"/><path d="M14 14.66V17c0 .55.47.98.97 1.21C16.15 18.75 17 20.24 17 22"/><path d="M18 2H6v7a6 6 0 0 0 12 0V2Z"/></svg>
                 <span class="game-record" id="recordScramble">Kỷ lục: 0</span>
               </span>
               <button type="button" class="btn btn-arcade game-play-btn" data-game="scramble">
-                ▶ PLAY
+                ▶ CHƠI
               </button>
             </div>
           </div>
@@ -380,7 +393,7 @@
   </main>
 
   <!-- FLOATING TID-STYLE BUTTER YELLOW PIXEL GUIDE FAB -->
-  <button type="button" class="pixel-guide-fab" id="pixelGuideFab" title="Hướng dẫn học 4 bước chuẩn FSRS-7" aria-label="Hướng dẫn học 4 bước">
+  <button type="button" class="pixel-guide-fab" id="pixelGuideFab" title="Mẹo học 4 bước" aria-label="Mẹo học 4 bước">
     <svg class="ui-icon" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M15 14c.2-1 .7-1.7 1.5-2.5 1-.9 1.5-2.2 1.5-3.5A6 6 0 0 0 6 8c0 1 .2 2.2 1.5 3.5.7.7 1.3 1.5 1.5 2.5"/><path d="M9 18h6"/><path d="M10 22h4"/></svg>
     <span>MẸO HỌC</span>
   </button>

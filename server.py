@@ -62,6 +62,9 @@ AUDIO_PROXY_ALLOWED_SUFFIXES = (
 )
 
 USERNAME_RE = re.compile(r"^[a-z0-9_-]{3,40}$")
+GOOGLE_CLIENT_ID_RE = re.compile(
+    r"^[a-z0-9][a-z0-9._-]{3,160}\.apps\.googleusercontent\.com$", re.IGNORECASE
+)
 COL_LETTERS_RE = re.compile(r"^([A-Z]+)")
 OXFORD_UK_RE = re.compile(
     r"https://www\.oxfordlearnersdictionaries\.com/media/english/uk_pron/[^\"'\s]+\.mp3"
@@ -91,6 +94,12 @@ FSRS7_DEFAULT_WEIGHTS = [
 ]
 
 VALID_PIXEL_THEMES = {"tid", "sky8bit", "cream", "sakura8bit", "cosmos", "arcade"}
+VALID_HERO_CAT_MODES = {"random", "yarn", "butterfly", "nap", "scholar", "fishbox"}
+
+
+def normalize_hero_cat_mode(mode: Any) -> str:
+    m = str(mode or "").strip()
+    return m if m in VALID_HERO_CAT_MODES else "random"
 
 
 def normalize_theme_id(theme_id: Any) -> str:
@@ -114,6 +123,7 @@ def empty_snapshot() -> dict[str, Any]:
         "reviewLogs": [],
         "settings": {
             "theme": "tid",
+            "heroCatMode": "random",
             "enablePixelCursor": True,
             "enablePixelBursts": True,
             "audioAccent": "us",
@@ -131,7 +141,7 @@ def empty_snapshot() -> dict[str, Any]:
             "maxInterval": 36500,
             "keybindings": {},
             "srsReviewFormats": ["flashcard", "typing", "dictation", "quiz"],
-            "highScores": {"rain": 0, "match": 0, "scramble": 0},
+            "highScores": {"rain": 0, "catcher": 0, "match": 0, "scramble": 0},
             "updatedAt": 0,
         },
     }
@@ -222,7 +232,7 @@ def merge_snapshots(a: dict[str, Any] | None, b: dict[str, Any] | None) -> dict[
     hs_a = set_a.get("highScores") if isinstance(set_a.get("highScores"), dict) else {}
     hs_b = set_b.get("highScores") if isinstance(set_b.get("highScores"), dict) else {}
     merged_hs = {}
-    for key in set(hs_a.keys()) | set(hs_b.keys()) | {"rain", "match", "scramble"}:
+    for key in set(hs_a.keys()) | set(hs_b.keys()) | {"rain", "catcher", "match", "scramble"}:
         merged_hs[key] = max(_safe_num(hs_a.get(key)), _safe_num(hs_b.get(key)))
     merged_settings = {**empty_snapshot()["settings"], **loser_set, **winner_set}
     merged_settings["highScores"] = merged_hs
@@ -234,6 +244,7 @@ def merge_snapshots(a: dict[str, Any] | None, b: dict[str, Any] | None) -> dict[
     merged_settings["audioVolume"] = max(0.0, min(1.0, vol_num))
     merged_settings["autoPlayAudio"] = merged_settings.get("autoPlayAudio") is not False
     merged_settings["theme"] = normalize_theme_id(merged_settings.get("theme"))
+    merged_settings["heroCatMode"] = normalize_hero_cat_mode(merged_settings.get("heroCatMode"))
     merged_settings["enablePixelCursor"] = merged_settings.get("enablePixelCursor") is not False
     merged_settings["enablePixelBursts"] = merged_settings.get("enablePixelBursts") is not False
     merged_settings["fsrsVersion"] = 7
@@ -761,6 +772,98 @@ def lookup_word_enrichment(word: str) -> dict[str, Any]:
 GIST_BACKUP_FILENAME = "lexivault-render-db.json"
 
 
+def validate_google_client_id(raw: Any) -> str:
+    cid = str(raw or "").strip()
+    if not cid:
+        return ""
+    if not GOOGLE_CLIENT_ID_RE.match(cid):
+        raise ValueError(
+            "Google Client ID không hợp lệ (cần có đuôi .apps.googleusercontent.com)."
+        )
+    return cid
+
+
+def verify_google_identity(
+    id_token: str = "", access_token: str = "", expected_client_id: str = ""
+) -> dict[str, str]:
+    """Verify a Google ID token or OAuth2 access token against Google's official endpoints."""
+    expected = str(expected_client_id or "").strip()
+    id_tok = str(id_token or "").strip()
+    acc_tok = str(access_token or "").strip()
+
+    if id_tok:
+        url = (
+            "https://oauth2.googleapis.com/tokeninfo?id_token="
+            + urllib.parse.quote(id_tok, safe="")
+        )
+        try:
+            raw = _fetch_text(url, timeout=8.0)
+            info = json.loads(raw)
+        except Exception as ex:
+            raise PermissionError(f"Không xác thực được phiên Google: {ex}") from ex
+        iss = str(info.get("iss") or "")
+        if iss not in ("https://accounts.google.com", "accounts.google.com"):
+            raise PermissionError("Nguồn phát hành token Google không hợp lệ.")
+        aud = str(info.get("aud") or "").strip()
+        if expected and aud != expected:
+            raise PermissionError("Google Client ID không khớp với cấu hình máy chủ.")
+        if not expected and not GOOGLE_CLIENT_ID_RE.match(aud):
+            raise PermissionError("Google Client ID trong token không hợp lệ.")
+        sub = str(info.get("sub") or "").strip()
+        if not sub:
+            raise PermissionError("Token Google thiếu mã người dùng.")
+        exp = _safe_num(info.get("exp"), 0)
+        if exp and exp < int(time.time()) - 30:
+            raise PermissionError("Phiên đăng nhập Google đã hết hạn.")
+        return {
+            "sub": sub,
+            "email": str(info.get("email") or "").strip(),
+            "name": str(info.get("name") or info.get("given_name") or "").strip(),
+            "picture": str(info.get("picture") or "").strip(),
+            "aud": aud,
+        }
+
+    if acc_tok:
+        ti_url = (
+            "https://oauth2.googleapis.com/tokeninfo?access_token="
+            + urllib.parse.quote(acc_tok, safe="")
+        )
+        try:
+            ti = json.loads(_fetch_text(ti_url, timeout=8.0))
+        except Exception as ex:
+            raise PermissionError(f"Token Google không hợp lệ hoặc đã hết hạn: {ex}") from ex
+        aud = str(ti.get("aud") or ti.get("azp") or "").strip()
+        if expected and aud != expected and str(ti.get("azp") or "").strip() != expected:
+            raise PermissionError("Google Client ID không khớp với cấu hình máy chủ.")
+        if not expected and not GOOGLE_CLIENT_ID_RE.match(aud):
+            raise PermissionError("Google Client ID trong token không hợp lệ.")
+        expires_in = _safe_num(ti.get("expires_in"), 0)
+        if expires_in <= 0:
+            raise PermissionError("Token Google đã hết hạn.")
+        try:
+            ui = json.loads(
+                _fetch_text(
+                    "https://www.googleapis.com/oauth2/v3/userinfo",
+                    timeout=8.0,
+                    headers={"Authorization": f"Bearer {acc_tok}"},
+                )
+            )
+        except Exception as ex:
+            raise PermissionError(f"Không lấy được thông tin tài khoản Google: {ex}") from ex
+        sub = str(ui.get("sub") or ti.get("sub") or "").strip()
+        if not sub:
+            raise PermissionError("Không xác định được tài khoản Google.")
+        return {
+            "sub": sub,
+            "email": str(ui.get("email") or ti.get("email") or "").strip(),
+            "name": str(ui.get("name") or ui.get("given_name") or "").strip(),
+            "picture": str(ui.get("picture") or "").strip(),
+            "aud": aud,
+        }
+
+    raise ValueError("Thiếu token xác thực Google.")
+
+
 class VaultDatabase:
     def __init__(self, db_path: Path = DB_PATH, enable_cloud_backup: bool = True) -> None:
         self.db_path = Path(db_path)
@@ -768,6 +871,7 @@ class VaultDatabase:
         self._lock = threading.Lock()
         self._backup_lock = threading.Lock()
         self._backup_timer: threading.Timer | None = None
+        self._last_gist_restore_ms = 0
         self._backup_token = (
             os.environ.get("LEXIVAULT_BACKUP_GIST_TOKEN", "").strip()
             if enable_cloud_backup
@@ -780,7 +884,7 @@ class VaultDatabase:
         )
         self._init_schema()
         if self._backup_token:
-            self._restore_from_gist_if_empty()
+            self._restore_from_gist(force=True)
 
     @contextlib.contextmanager
     def _connect(self):
@@ -816,13 +920,52 @@ class VaultDatabase:
                 )
                 """
             )
+            conn.execute(
+                """
+                CREATE TABLE IF NOT EXISTS server_meta (
+                    key TEXT PRIMARY KEY,
+                    value TEXT NOT NULL,
+                    updated_at INTEGER NOT NULL
+                )
+                """
+            )
             conn.commit()
+
+    def get_google_client_id(self) -> str:
+        env_id = os.environ.get("GOOGLE_CLIENT_ID", "").strip()
+        with self._connect() as conn:
+            row = conn.execute(
+                "SELECT value FROM server_meta WHERE key = 'google_client_id'"
+            ).fetchone()
+            if row and str(row["value"] or "").strip():
+                return str(row["value"]).strip()
+        return env_id
+
+    def set_google_client_id(self, raw_client_id: str) -> str:
+        clean = validate_google_client_id(raw_client_id)
+        ts = now_ms()
+        with self._lock, self._connect() as conn:
+            if clean:
+                conn.execute(
+                    """
+                    INSERT INTO server_meta (key, value, updated_at)
+                    VALUES ('google_client_id', ?, ?)
+                    ON CONFLICT(key) DO UPDATE SET value = excluded.value, updated_at = excluded.updated_at
+                    """,
+                    (clean, ts),
+                )
+            else:
+                conn.execute("DELETE FROM server_meta WHERE key = 'google_client_id'")
+            conn.commit()
+        self._schedule_cloud_backup(0.5)
+        return self.get_google_client_id()
 
     def export_accounts_payload(self) -> dict[str, Any]:
         with self._lock, self._connect() as conn:
             rows = conn.execute(
                 "SELECT username, password_hash, salt, token, snapshot_json, updated_at FROM accounts ORDER BY username"
             ).fetchall()
+            meta_rows = conn.execute("SELECT key, value FROM server_meta").fetchall()
         accounts = [
             {
                 "username": r["username"],
@@ -834,7 +977,13 @@ class VaultDatabase:
             }
             for r in rows
         ]
-        return {"schemaVersion": 1, "exportedAt": now_ms(), "accounts": accounts}
+        meta = {str(r["key"]): str(r["value"]) for r in meta_rows if r["value"]}
+        return {
+            "schemaVersion": 1,
+            "exportedAt": now_ms(),
+            "accounts": accounts,
+            "meta": meta,
+        }
 
     def import_accounts_payload(self, payload: dict[str, Any] | None) -> int:
         if not isinstance(payload, dict) or not isinstance(payload.get("accounts"), list):
@@ -887,6 +1036,18 @@ class VaultDatabase:
                         ),
                     )
                     count += 1
+            meta = payload.get("meta")
+            if isinstance(meta, dict):
+                gcid = str(meta.get("google_client_id") or "").strip()
+                if gcid and GOOGLE_CLIENT_ID_RE.match(gcid):
+                    conn.execute(
+                        """
+                        INSERT INTO server_meta (key, value, updated_at)
+                        VALUES ('google_client_id', ?, ?)
+                        ON CONFLICT(key) DO NOTHING
+                        """,
+                        (gcid, now_ms()),
+                    )
             conn.commit()
         return count
 
@@ -898,12 +1059,14 @@ class VaultDatabase:
             "User-Agent": "LexiVault-Server/1.0",
         }
 
-    def _restore_from_gist_if_empty(self) -> None:
+    def _restore_from_gist(self, force: bool = False) -> None:
+        if not self._backup_token:
+            return
+        now = now_ms()
+        if not force and (now - self._last_gist_restore_ms) < 15_000:
+            return
+        self._last_gist_restore_ms = now
         try:
-            with self._connect() as conn:
-                row = conn.execute("SELECT COUNT(*) AS c FROM accounts").fetchone()
-                if row and int(row["c"]) > 0:
-                    return
             headers = self._gist_headers()
             gist_id = self._backup_gist_id
             if not gist_id:
@@ -936,6 +1099,10 @@ class VaultDatabase:
                 self.import_accounts_payload(json.loads(content))
         except Exception:
             pass
+
+    def _restore_from_gist_if_empty(self) -> None:
+        """Backwards-compatible entry point that merges missing accounts from Gist."""
+        self._restore_from_gist(force=True)
 
     def _push_backup_to_gist(self) -> None:
         if not self._backup_token:
@@ -978,22 +1145,21 @@ class VaultDatabase:
         except Exception:
             pass
 
-    def _ensure_restored_if_empty(self) -> None:
+    def _ensure_restored_if_missing(self) -> None:
         if not self._backup_token:
             return
-        with self._connect() as conn:
-            row = conn.execute("SELECT COUNT(*) AS c FROM accounts").fetchone()
-            if row and int(row["c"]) > 0:
-                return
+        now = now_ms()
+        if (now - self._last_gist_restore_ms) < 15_000:
+            return
         self._restore_from_gist_if_empty()
 
-    def _schedule_cloud_backup(self) -> None:
+    def _schedule_cloud_backup(self, delay_sec: float = 2.0) -> None:
         if not self._backup_token:
             return
         with self._backup_lock:
             if self._backup_timer is not None:
                 self._backup_timer.cancel()
-            timer = threading.Timer(2.0, self._push_backup_to_gist)
+            timer = threading.Timer(delay_sec, self._push_backup_to_gist)
             timer.daemon = True
             self._backup_timer = timer
             timer.start()
@@ -1035,14 +1201,19 @@ class VaultDatabase:
                 (uname, pw_hash, salt.hex(), token, json.dumps(merged, ensure_ascii=False), ts),
             )
             conn.commit()
-        self._schedule_cloud_backup()
+        self._schedule_cloud_backup(0.5)
         return {"ok": True, "username": uname, "token": token, "snapshot": merged, "syncedAt": ts}
 
     def login(
         self, username: str, pin: str, client_snapshot: dict[str, Any] | None = None
     ) -> dict[str, Any]:
         uname, pin_str = self._validate_credentials(username, pin)
-        self._ensure_restored_if_empty()
+        with self._connect() as conn:
+            has_user = conn.execute(
+                "SELECT 1 FROM accounts WHERE username = ?", (uname,)
+            ).fetchone()
+        if has_user is None:
+            self._ensure_restored_if_missing()
         ts = now_ms()
         with self._lock, self._connect() as conn:
             row = conn.execute(
@@ -1063,8 +1234,72 @@ class VaultDatabase:
                 (json.dumps(merged, ensure_ascii=False), token, ts, uname),
             )
             conn.commit()
-        self._schedule_cloud_backup()
+        self._schedule_cloud_backup(0.5)
         return {"ok": True, "username": uname, "token": token, "snapshot": merged, "syncedAt": ts}
+
+    def login_with_google(
+        self, profile: dict[str, str], client_snapshot: dict[str, Any] | None = None
+    ) -> dict[str, Any]:
+        sub_clean = re.sub(r"[^a-z0-9_-]", "", str(profile.get("sub") or "").lower())[:32]
+        if not sub_clean:
+            raise ValueError("Thiếu định danh tài khoản Google.")
+        uname = f"google_{sub_clean}"
+        with self._connect() as conn:
+            has_user = conn.execute(
+                "SELECT 1 FROM accounts WHERE username = ?", (uname,)
+            ).fetchone()
+        if has_user is None:
+            self._ensure_restored_if_missing()
+        ts = now_ms()
+        with self._lock, self._connect() as conn:
+            row = conn.execute(
+                "SELECT username, token, snapshot_json FROM accounts WHERE username = ?",
+                (uname,),
+            ).fetchone()
+            if row is None:
+                token = secrets.token_urlsafe(32)
+                merged = merge_snapshots(empty_snapshot(), client_snapshot)
+                salt = secrets.token_bytes(16).hex()
+                conn.execute(
+                    """
+                    INSERT INTO accounts (username, password_hash, salt, token, snapshot_json, updated_at)
+                    VALUES (?, ?, ?, ?, ?, ?)
+                    """,
+                    (
+                        uname,
+                        "google_oauth_only",
+                        salt,
+                        token,
+                        json.dumps(merged, ensure_ascii=False),
+                        ts,
+                    ),
+                )
+            else:
+                server_snap = json.loads(row["snapshot_json"])
+                merged = (
+                    merge_snapshots(server_snap, client_snapshot)
+                    if client_snapshot
+                    else server_snap
+                )
+                # Preserve existing token so logging in on Phone never disconnects Laptop!
+                token = row["token"] or secrets.token_urlsafe(32)
+                conn.execute(
+                    "UPDATE accounts SET snapshot_json = ?, token = ?, updated_at = ? WHERE username = ?",
+                    (json.dumps(merged, ensure_ascii=False), token, ts, uname),
+                )
+            conn.commit()
+        self._schedule_cloud_backup(0.5)
+        return {
+            "ok": True,
+            "authProvider": "google",
+            "username": uname,
+            "email": str(profile.get("email") or ""),
+            "name": str(profile.get("name") or ""),
+            "picture": str(profile.get("picture") or ""),
+            "token": token,
+            "snapshot": merged,
+            "syncedAt": ts,
+        }
 
     def sync_by_token(self, token: str, client_snapshot: dict[str, Any] | None) -> dict[str, Any]:
         tok = (token or "").strip()
@@ -1076,7 +1311,7 @@ class VaultDatabase:
                 "SELECT 1 FROM accounts WHERE token = ?", (tok,)
             ).fetchone()
         if found is None:
-            self._ensure_restored_if_empty()
+            self._ensure_restored_if_missing()
         with self._lock, self._connect() as conn:
             row = conn.execute(
                 "SELECT username, snapshot_json FROM accounts WHERE token = ?", (tok,)
@@ -1209,11 +1444,12 @@ def make_handler(db: VaultDatabase, static_dir: Path, port: int):
                 self._send_json(
                     {
                         "ok": True,
-                        "version": 2,
+                        "version": 3,
                         "cloudPersisted": bool(
                             os.environ.get("LEXIVAULT_BACKUP_GIST_TOKEN")
                             or os.environ.get("LEXIVAULT_DB_PATH")
                         ),
+                        "googleClientId": db.get_google_client_id(),
                         "lanUrls": detect_lan_urls(port),
                     }
                 )
@@ -1262,6 +1498,25 @@ def make_handler(db: VaultDatabase, static_dir: Path, port: int):
                         str(body.get("pin") or ""),
                         body.get("clientSnapshot"),
                     )
+                    self._send_json(res, 200)
+                elif parsed.path == "/api/auth/google-config":
+                    body = self._read_json()
+                    saved = db.set_google_client_id(str(body.get("googleClientId") or ""))
+                    self._send_json({"ok": True, "googleClientId": saved}, 200)
+                elif parsed.path == "/api/auth/google":
+                    body = self._read_json()
+                    expected_cid = db.get_google_client_id() or str(body.get("clientId") or "").strip()
+                    profile = verify_google_identity(
+                        id_token=str(body.get("idToken") or ""),
+                        access_token=str(body.get("accessToken") or ""),
+                        expected_client_id=expected_cid,
+                    )
+                    if not db.get_google_client_id() and profile.get("aud"):
+                        try:
+                            db.set_google_client_id(profile["aud"])
+                        except ValueError:
+                            pass
+                    res = db.login_with_google(profile, body.get("clientSnapshot"))
                     self._send_json(res, 200)
                 elif parsed.path == "/api/sync":
                     auth = self.headers.get("Authorization") or ""
@@ -1365,7 +1620,7 @@ def run_server(host: str = "0.0.0.0", port: int = 8765) -> None:
     handler = make_handler(db, STATIC_DIR, port)
     server = http.server.ThreadingHTTPServer((host, port), handler)
     lan_urls = detect_lan_urls(port)
-    print(f"LexiVault đang chạy tại: http://127.0.0.1:{port}", flush=True)
+    print(f"Torisfl đang chạy tại: http://127.0.0.1:{port}", flush=True)
     if lan_urls:
         print(f"Mở trên điện thoại (cùng Wi-Fi): {', '.join(lan_urls)}", flush=True)
     try:

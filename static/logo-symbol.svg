@@ -1,9 +1,10 @@
-<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64" shape-rendering="crispEdges">
-  <rect width="64" height="64" rx="14" fill="#233014"/>
-  <rect x="12" y="16" width="40" height="34" fill="#15171c"/>
-  <rect x="14" y="18" width="17" height="28" fill="#fff8eb"/>
-  <rect x="33" y="18" width="17" height="28" fill="#ffe787"/>
-  <rect x="31" y="16" width="2" height="34" fill="#15171c"/>
-  <rect x="37" y="14" width="8" height="18" fill="#ed7a13"/>
-  <rect x="39" y="30" width="4" height="4" fill="#fff8eb"/>
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 256 256" width="256" height="256">
+  <title>Torisfl Symbol</title>
+  <path d="M44 74 L58 34 L86 64 Z" fill="#ffc93c" stroke="#15171c" stroke-width="8" stroke-linejoin="round"/>
+  <path d="M55 68 L62 47 L76 64 Z" fill="#ff9bb5"/>
+  <path d="M126 64 L154 34 L168 74 Z" fill="#ffc93c" stroke="#15171c" stroke-width="8" stroke-linejoin="round"/>
+  <path d="M136 64 L150 47 L157 68 Z" fill="#ff9bb5"/>
+  <path d="M36 68 H128 V96 H98 V196 H66 V96 H36 Z" fill="#fff8eb" stroke="#15171c" stroke-width="8" stroke-linejoin="round"/>
+  <path d="M120 68 H180 C206 68 220 84 220 108 C220 126 210 140 192 146 L216 184 C224 196 234 190 232 174 C230 162 244 156 244 176 C244 208 214 218 194 198 L162 150 H150 V196 H120 Z M150 96 V124 H176 C186 124 191 118 191 110 C191 101 186 96 176 96 Z" fill="#ffc93c" fill-rule="evenodd" stroke="#15171c" stroke-width="8" stroke-linejoin="round"/>
+  <circle cx="236" cy="170" r="8" fill="#fff8eb"/>
 </svg>

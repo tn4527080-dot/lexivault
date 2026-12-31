@@ -1,8 +1,8 @@
 /**
- * LexiVault Arcade Pavilion — Three high-craft vocabulary mini-games:
- * 1. Mưa Từ Vựng (Orbital Observatory Defense — 60fps Canvas, zero shadowBlur)
- * 2. Lật Thẻ Ghép Cặp (Velvet Atelier 3D Collector Card Table)
- * 3. Nghe & Xếp Chữ (Zero-flicker Acoustic Ivory/Obsidian Letterpress Arena)
+ * Torisfl Cat Arcade — Three eye-pleasing, cat-hosted pixel vocabulary mini-games:
+ * 1. Mèo Vồ Cuộn Len (Pastel Sunny Meadow Yarn Catcher — typing reflex)
+ * 2. Mèo Câu Cá Vàng (Sunny Koi Pond Fish Catcher — rapid recognition, click or keys 1-4)
+ * 3. Mèo Nghe & Ghép Chữ (Warm Cream Cat Sound Desk — listening & letterpress spelling)
  */
 
 import { playWordAudio } from "./audio.js";
@@ -11,14 +11,15 @@ import { icon } from "./icons.js";
 import { triggerBurst } from "./scene3d.js";
 import {
   isGameSfxEnabled,
-  playCardFlipSfx,
-  playExplosionSfx,
-  playLaserSfx,
+  playCuteMeowSfx,
   playMatchSfx,
   playMismatchSfx,
+  playPawShootSfx,
   playShieldHitSfx,
+  playSplashPlopSfx,
   playTileClickSfx,
   playVictorySfx,
+  playYarnPopSfx,
   setGameSfxEnabled,
 } from "./game_sfx.js";
 
@@ -39,23 +40,6 @@ function escapeHtml(str) {
     .replaceAll('"', "&quot;");
 }
 
-function parseHexRgb(raw, fallback = [56, 189, 248]) {
-  const s = String(raw || "").trim();
-  const m = s.match(/^#([0-9a-f]{3}|[0-9a-f]{6})$/i);
-  if (!m) return fallback;
-  let h = m[1];
-  if (h.length === 3) h = h[0] + h[0] + h[1] + h[1] + h[2] + h[2];
-  return [
-    parseInt(h.slice(0, 2), 16),
-    parseInt(h.slice(2, 4), 16),
-    parseInt(h.slice(4, 6), 16),
-  ];
-}
-
-function rgbaStr([r, g, b], a) {
-  return `rgba(${r}, ${g}, ${b}, ${Math.max(0, Math.min(1, a)).toFixed(3)})`;
-}
-
 function isReducedMotion() {
   return Boolean(
     typeof window !== "undefined" &&
@@ -64,7 +48,7 @@ function isReducedMotion() {
 }
 
 function recordHighScore(gameKey, score) {
-  const cur = getSettings().highScores || { rain: 0, match: 0, scramble: 0 };
+  const cur = getSettings().highScores || { rain: 0, catcher: 0, match: 0, scramble: 0 };
   if (score > (cur[gameKey] || 0)) {
     updateSettings({ highScores: { ...cur, [gameKey]: score } });
     return true;
@@ -91,11 +75,11 @@ function renderSfxToggleBtn() {
       type="button"
       class="btn btn-sm sfx-toggle-btn ${on ? "is-on" : ""}"
       id="gameSfxToggleBtn"
-      title="${on ? "Tắt âm thanh hiệu ứng game" : "Bật âm thanh hiệu ứng game"}"
+      title="${on ? "Tắt âm thanh game" : "Bật âm thanh game"}"
       aria-pressed="${on}"
     >
       ${icon(on ? "soundOn" : "soundOff", 14)}
-      <span>SFX</span>
+      <span>Âm thanh</span>
     </button>
   `;
 }
@@ -107,18 +91,21 @@ function bindSfxToggle(container) {
     const next = setGameSfxEnabled(!isGameSfxEnabled());
     btn.classList.toggle("is-on", next);
     btn.setAttribute("aria-pressed", String(next));
-    btn.title = next ? "Tắt âm thanh hiệu ứng game" : "Bật âm thanh hiệu ứng game";
-    btn.innerHTML = `${icon(next ? "soundOn" : "soundOff", 14)}<span>SFX</span>`;
-    if (next) playTileClickSfx(true);
+    btn.title = next ? "Tắt âm thanh game" : "Bật âm thanh game";
+    btn.innerHTML = `${icon(next ? "soundOn" : "soundOff", 14)}<span>Âm thanh</span>`;
+    if (next) playCuteMeowSfx("happy");
   });
 }
 
-function buildMeteorOffsets(count = 10) {
-  const offsets = [];
-  for (let i = 0; i < count; i++) {
-    offsets.push(0.82 + Math.random() * 0.34);
-  }
-  return offsets;
+function renderCatHostBadge(initialMood = "Meow~ Bắt đầu nào!") {
+  return `
+    <div class="game-cat-host" id="gameCatHost">
+      <span class="game-cat-avatar">
+        <img src="./img/mascots/mascot-arcade.webp" alt="Mèo Torisfl" width="36" height="36" decoding="async" />
+      </span>
+      <span class="game-cat-mood" id="gameCatMood">${escapeHtml(initialMood)}</span>
+    </div>
+  `;
 }
 
 function drawRoundedRectPath(ctx, x, y, w, h, r) {
@@ -134,6 +121,55 @@ function drawRoundedRectPath(ctx, x, y, w, h, r) {
     ctx.arcTo(x, y, x + w, y, rr);
     ctx.closePath();
   }
+}
+
+const YARN_PALETTES = [
+  { fill: "#ffc93c", mid: "#f59e0b", hi: "#fff3b0", pillBorder: "#d97706" },
+  { fill: "#ff85b3", mid: "#ec4899", hi: "#ffd6e6", pillBorder: "#db2777" },
+  { fill: "#5eead4", mid: "#14b8a6", hi: "#ccfbf1", pillBorder: "#0d9488" },
+  { fill: "#a78bfa", mid: "#7c3aed", hi: "#ede9fe", pillBorder: "#6d28d9" },
+];
+
+const FISH_STYLES = [
+  { name: "gold", body: "#ffc93c", fin: "#f97316", belly: "#fff7d6" },
+  { name: "coral", body: "#ff7aa8", fin: "#e11d48", belly: "#ffe4ef" },
+  { name: "mint", body: "#34d399", fin: "#059669", belly: "#d1fae5" },
+  { name: "sky", body: "#60a5fa", fin: "#2563eb", belly: "#dbeafe" },
+];
+
+function buildPixelFishSvg(style) {
+  return `
+    <svg class="koi-fish-svg" viewBox="0 0 64 40" width="58" height="36" shape-rendering="crispEdges" aria-hidden="true">
+      <!-- Tail -->
+      <rect x="2" y="10" width="10" height="6" fill="#15171c"/>
+      <rect x="2" y="24" width="10" height="6" fill="#15171c"/>
+      <rect x="6" y="14" width="8" height="12" fill="#15171c"/>
+      <rect x="4" y="12" width="6" height="4" fill="${style.fin}"/>
+      <rect x="4" y="24" width="6" height="4" fill="${style.fin}"/>
+      <rect x="8" y="16" width="6" height="8" fill="${style.fin}"/>
+      <!-- Top & bottom fins -->
+      <rect x="24" y="4" width="16" height="6" fill="#15171c"/>
+      <rect x="26" y="6" width="12" height="4" fill="${style.fin}"/>
+      <rect x="28" y="30" width="12" height="6" fill="#15171c"/>
+      <rect x="30" y="30" width="8" height="4" fill="${style.fin}"/>
+      <!-- Body outline -->
+      <rect x="14" y="10" width="38" height="20" fill="#15171c"/>
+      <rect x="18" y="8" width="30" height="24" fill="#15171c"/>
+      <rect x="52" y="14" width="6" height="12" fill="#15171c"/>
+      <!-- Body fill -->
+      <rect x="16" y="12" width="34" height="16" fill="${style.body}"/>
+      <rect x="20" y="10" width="26" height="20" fill="${style.body}"/>
+      <rect x="50" y="16" width="6" height="8" fill="${style.body}"/>
+      <!-- Cream belly & shine -->
+      <rect x="22" y="24" width="22" height="4" fill="${style.belly}"/>
+      <rect x="24" y="12" width="14" height="3" fill="${style.belly}"/>
+      <!-- Cute big pixel eye -->
+      <rect x="44" y="14" width="6" height="6" fill="#15171c"/>
+      <rect x="45" y="15" width="2" height="2" fill="#ffffff"/>
+      <!-- Rosy cheek -->
+      <rect x="42" y="21" width="4" height="2" fill="#ff9bb5"/>
+    </svg>
+  `;
 }
 
 export class ArcadeController {
@@ -184,11 +220,11 @@ export class ArcadeController {
     this.destroy();
     const usable = cards.filter((c) => c.word && c.meaning && !c.deletedAt);
     if (usable.length < 4) {
-      this.onToast("Cần ít nhất 4 từ vựng trong bộ đã chọn để chơi mini-game.", "error");
+      this.onToast("Cần ít nhất 4 từ vựng trong bộ đã chọn để chơi.", "error");
       return;
     }
-    if (gameType === "rain") this.startMeteorRain(usable, accent);
-    else if (gameType === "match") this.startMemoryMatch(usable, accent);
+    if (gameType === "rain") this.startYarnRain(usable, accent);
+    else if (gameType === "catcher" || gameType === "match") this.startCatFishCatcher(usable, accent);
     else if (gameType === "scramble") this.startAudioScramble(usable, accent);
   }
 
@@ -212,6 +248,9 @@ export class ArcadeController {
 
     this.container.innerHTML = `
       <div class="game-stage-panel podium-card">
+        <div class="podium-cat-badge">
+          <img src="./img/mascots/mascot-arcade.webp" alt="Mèo Torisfl chúc mừng" width="84" height="84" decoding="async" />
+        </div>
         ${isNew ? `<div class="podium-ribbon">${icon("trophy", 15)} Kỷ lục mới!</div>` : ""}
         <div class="podium-stars" aria-label="${clampedStars} trên 3 sao">${starsHtml}</div>
         <h2 class="page-title">${escapeHtml(title)}</h2>
@@ -222,7 +261,7 @@ export class ArcadeController {
         ${metrics.length ? `<div class="podium-metrics">${metricsHtml}</div>` : ""}
         <div class="row-inline" style="justify-content:center;margin-top:6px">
           <button class="btn btn-primary" id="retryBtn" type="button">${icon("play", 13)} Chơi lại</button>
-          <button class="btn" id="backArcadeBtn" type="button">Về sảnh</button>
+          <button class="btn" id="backArcadeBtn" type="button">Về góc trò chơi</button>
         </div>
       </div>
     `;
@@ -232,38 +271,34 @@ export class ArcadeController {
     this.after(() => triggerBurstAtEl(this.container.querySelector(".podium-stars"), "unlock"), 80);
   }
 
-  /* ================= 1. Mưa Từ Vựng (Orbital Observatory Defense) ================= */
-  startMeteorRain(cards, accent) {
+  /* ================= 1. Mèo Vồ Cuộn Len (Sunny Pastel Meadow Yarn Catcher) ================= */
+  startYarnRain(cards, accent) {
     let score = 0;
     let lives = 3;
     let combo = 0;
     let maxCombo = 0;
-    let destroyedCount = 0;
+    let caughtCount = 0;
     let wave = 1;
     let frozenUntil = 0;
-    let shieldHitFlash = 0;
-    let shakeMag = 0;
-    let turretAngle = -Math.PI / 2;
-    let turretRecoil = 0;
-    let muzzleFlash = 0;
+    let hitFlash = 0;
+    let catBounce = 0;
+    let catLookX = 0;
     let currentTyped = "";
-    let meteors = [];
-    let lasers = [];
+    let yarns = [];
+    let beams = [];
     let particles = [];
-    let shockwaves = [];
     let popups = [];
-    let snowflakes = [];
     let spawnTimer = 0;
     let lastTs = performance.now();
     let ended = false;
     const reduceMotion = isReducedMotion();
-    const MAX_PARTICLES = 180;
+    const MAX_PARTICLES = 120;
 
     this.container.innerHTML = `
-      <div class="game-stage-panel">
+      <div class="game-stage-panel is-pastel-stage">
         <div class="game-hud">
           <div class="hud-title-group">
-            <strong>Mưa Từ Vựng</strong>
+            ${renderCatHostBadge("Meow~ Gõ từ để bắt cuộn len!")}
             <span class="hud-wave-badge" id="rainWave">Đợt 1</span>
           </div>
           <div class="hud-group">
@@ -275,18 +310,18 @@ export class ArcadeController {
           <button class="btn btn-sm" id="gameCloseBtn" type="button">Thoát</button>
         </div>
 
-        <div class="rain-arena" id="rainArena">
+        <div class="rain-arena is-meadow" id="rainArena">
           <canvas id="rainCanvas" class="rain-canvas"></canvas>
           <div class="rain-frost-overlay" id="rainFrostOverlay" aria-hidden="true"></div>
         </div>
 
         <div class="rain-controls-wrap">
           <div class="rain-lock-bar">
-            <span id="rainLockStatus" class="rain-lock-status">Gõ từ tiếng Anh để khóa mục tiêu</span>
+            <span id="rainLockStatus" class="rain-lock-status">Gõ từ tiếng Anh tương ứng với cuộn len</span>
           </div>
           <form id="rainForm" class="rain-input-row" autocomplete="off">
             <input id="rainInput" class="typing-input" type="text" placeholder="Gõ từ tiếng Anh và nhấn Enter..." autocapitalize="off" spellcheck="false" />
-            <button class="btn btn-primary" type="submit">${icon("zap", 14)} Bắn</button>
+            <button class="btn btn-primary" type="submit">${icon("sparkles", 14)} Vồ len</button>
           </form>
         </div>
       </div>
@@ -304,115 +339,20 @@ export class ArcadeController {
     const ctx = canvas.getContext("2d");
     const input = this.container.querySelector("#rainInput");
     const lockStatusEl = this.container.querySelector("#rainLockStatus");
+    const moodEl = this.container.querySelector("#gameCatMood");
     const scoreEl = this.container.querySelector("#rainScore");
     const waveEl = this.container.querySelector("#rainWave");
     const comboEl = this.container.querySelector("#rainCombo");
     const comboPill = this.container.querySelector("#rainComboPill");
     const livesEl = this.container.querySelector("#rainLives");
 
-    // Pre-rendered offscreen sky backdrop for 0-cost per-frame atmospheric depth
-    const bgCanvas = document.createElement("canvas");
-    const bgCtx = bgCanvas.getContext("2d");
     let viewW = 640;
     let viewH = 400;
-    let twinkleStars = [];
-
-    const readThemeAccentRgb = () => {
-      const raw = getComputedStyle(document.documentElement).getPropertyValue("--accent").trim();
-      return parseHexRgb(raw, [56, 189, 248]);
-    };
-
-    const rebuildBackdrop = () => {
-      const accentRgb = readThemeAccentRgb();
-      bgCanvas.width = Math.max(1, Math.floor(viewW));
-      bgCanvas.height = Math.max(1, Math.floor(viewH));
-      bgCtx.clearRect(0, 0, viewW, viewH);
-
-      // Zenith-to-horizon deep cosmic sky
-      const skyGrad = bgCtx.createLinearGradient(0, 0, 0, viewH);
-      skyGrad.addColorStop(0, "#060d1c");
-      skyGrad.addColorStop(0.55, "#0d1b36");
-      skyGrad.addColorStop(1, "#162d4d");
-      bgCtx.fillStyle = skyGrad;
-      bgCtx.fillRect(0, 0, viewW, viewH);
-
-      // Soft theme-accented nebula glow clouds
-      const neb1 = bgCtx.createRadialGradient(
-        viewW * 0.22,
-        viewH * 0.26,
-        10,
-        viewW * 0.22,
-        viewH * 0.26,
-        viewW * 0.44
-      );
-      neb1.addColorStop(0, rgbaStr(accentRgb, 0.2));
-      neb1.addColorStop(1, "rgba(0,0,0,0)");
-      bgCtx.fillStyle = neb1;
-      bgCtx.fillRect(0, 0, viewW, viewH);
-
-      const neb2 = bgCtx.createRadialGradient(
-        viewW * 0.8,
-        viewH * 0.18,
-        10,
-        viewW * 0.8,
-        viewH * 0.18,
-        viewW * 0.36
-      );
-      neb2.addColorStop(0, "rgba(249, 115, 22, 0.13)");
-      neb2.addColorStop(1, "rgba(0,0,0,0)");
-      bgCtx.fillStyle = neb2;
-      bgCtx.fillRect(0, 0, viewW, viewH);
-
-      // Subtle radar latitude arcs above turret
-      bgCtx.strokeStyle = rgbaStr(accentRgb, 0.08);
-      bgCtx.lineWidth = 1;
-      for (const frac of [0.35, 0.62, 0.92]) {
-        bgCtx.beginPath();
-        bgCtx.arc(viewW / 2, viewH - 22, Math.min(viewW, viewH) * frac, Math.PI * 1.08, Math.PI * 1.92);
-        bgCtx.stroke();
-      }
-
-      // 55 static background stars
-      for (let i = 0; i < 55; i++) {
-        const sx = Math.random() * viewW;
-        const sy = Math.random() * (viewH * 0.78);
-        const sr = 0.55 + Math.random() * 1.25;
-        bgCtx.fillStyle = `rgba(241, 247, 255, ${(0.28 + Math.random() * 0.58).toFixed(2)})`;
-        bgCtx.beginPath();
-        bgCtx.arc(sx, sy, sr, 0, Math.PI * 2);
-        bgCtx.fill();
-      }
-
-      // Distant layered observatory mountain silhouettes
-      const drawRidge = (baseY, amp, freq, phase, color) => {
-        bgCtx.fillStyle = color;
-        bgCtx.beginPath();
-        bgCtx.moveTo(0, viewH);
-        const steps = 18;
-        for (let i = 0; i <= steps; i++) {
-          const px = (viewW * i) / steps;
-          const py =
-            baseY -
-            Math.abs(Math.sin(i * freq + phase)) * amp -
-            Math.sin(i * freq * 2.1 + phase * 1.4) * (amp * 0.3);
-          bgCtx.lineTo(px, py);
-        }
-        bgCtx.lineTo(viewW, viewH);
-        bgCtx.closePath();
-        bgCtx.fill();
-      };
-      drawRidge(viewH - 36, 34, 0.65, 0.4, "rgba(13, 27, 50, 0.72)");
-      drawRidge(viewH - 20, 22, 0.9, 1.9, "#07101f");
-
-      // Seed 20 dynamic twinkling foreground stars
-      twinkleStars = Array.from({ length: 20 }, () => ({
-        x: Math.random() * viewW,
-        y: Math.random() * (viewH * 0.72),
-        r: 1 + Math.random() * 1.35,
-        phase: Math.random() * Math.PI * 2,
-        speed: 1.5 + Math.random() * 2.8,
-      }));
-    };
+    const clouds = [
+      { x: 90, y: 54, w: 72, spd: 8 },
+      { x: 310, y: 38, w: 92, spd: 6 },
+      { x: 520, y: 66, w: 68, spd: 10 },
+    ];
 
     const resize = () => {
       const rect = arena.getBoundingClientRect();
@@ -422,127 +362,95 @@ export class ArcadeController {
       canvas.width = Math.max(1, Math.floor(viewW * dpr));
       canvas.height = Math.max(1, Math.floor(viewH * dpr));
       ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
-      rebuildBackdrop();
     };
     resize();
     this.resizeHandler = resize;
     window.addEventListener("resize", this.resizeHandler);
 
-    const findLockedMeteor = () => {
+    const setMood = (txt) => {
+      if (moodEl) moodEl.textContent = txt;
+    };
+
+    const findLockedYarn = () => {
       if (!currentTyped) return null;
-      const matches = meteors
-        .filter((m) => m.wordLower.startsWith(currentTyped))
-        .sort((a, b) => b.y - a.y);
-      return matches[0] || null;
+      return (
+        yarns
+          .filter((m) => m.wordLower.startsWith(currentTyped))
+          .sort((a, b) => b.y - a.y)[0] || null
+      );
     };
 
     const updateLockStatus = () => {
       if (!lockStatusEl) return;
       if (!currentTyped) {
-        lockStatusEl.textContent = "Gõ từ tiếng Anh để khóa mục tiêu";
+        lockStatusEl.textContent = "Gõ từ tiếng Anh tương ứng với cuộn len";
         lockStatusEl.classList.remove("is-locked", "is-miss");
         return;
       }
-      const locked = findLockedMeteor();
+      const locked = findLockedYarn();
       if (locked) {
-        lockStatusEl.textContent = `Đã khóa mục tiêu • khớp ${currentTyped.length}/${locked.wordLower.length} ký tự`;
+        lockStatusEl.textContent = `Mèo đã ngắm trúng • khớp ${currentTyped.length}/${locked.wordLower.length} chữ`;
         lockStatusEl.classList.add("is-locked");
         lockStatusEl.classList.remove("is-miss");
       } else {
-        lockStatusEl.textContent = `Chưa có thiên thạch bắt đầu bằng "${currentTyped}"`;
+        lockStatusEl.textContent = `Chưa có cuộn len nào bắt đầu bằng "${currentTyped}"`;
         lockStatusEl.classList.add("is-miss");
         lockStatusEl.classList.remove("is-locked");
       }
     };
 
-    const spawnMeteor = () => {
+    const spawnYarn = () => {
       const card = cards[Math.floor(Math.random() * cards.length)];
       const isFreeze = Math.random() < 0.14;
-      const pad = Math.min(82, viewW * 0.16);
-      meteors.push({
+      const palette = isFreeze
+        ? { fill: "#7dd3fc", mid: "#0284c7", hi: "#e0f2fe", pillBorder: "#0284c7" }
+        : YARN_PALETTES[Math.floor(Math.random() * YARN_PALETTES.length)];
+      const pad = Math.min(92, viewW * 0.17);
+      yarns.push({
         card,
         wordLower: card.word.trim().toLowerCase(),
         label: card.meaning,
         x: pad + Math.random() * Math.max(40, viewW - pad * 2),
-        y: -34,
-        radius: isFreeze ? 18 : 16 + Math.random() * 4,
-        vy: 26 + Math.min(44, score * 0.065) + Math.random() * 11,
+        y: -30,
+        radius: isFreeze ? 19 : 18,
+        vy: 25 + Math.min(40, score * 0.06) + Math.random() * 10,
         rot: Math.random() * Math.PI * 2,
-        vrot: (Math.random() - 0.5) * 0.9,
-        offsets: buildMeteorOffsets(10),
+        vrot: (Math.random() > 0.5 ? 1 : -1) * (1.2 + Math.random() * 0.9),
+        palette,
         isFreeze,
-        emberTimer: 0,
       });
     };
 
-    const pushParticle = (p) => {
-      particles.push(p);
+    const emitPop = (x, y, palette, isMiss = false) => {
+      const colors = isMiss
+        ? ["#ef4444", "#fca5a5", "#ffffff"]
+        : [palette.fill, palette.hi, "#ffe787", "#ffffff"];
+      for (let i = 0; i < 16; i++) {
+        const ang = (Math.PI * 2 * i) / 16 + (Math.random() - 0.5) * 0.35;
+        const spd = 65 + Math.random() * 140;
+        particles.push({
+          x,
+          y,
+          vx: Math.cos(ang) * spd,
+          vy: Math.sin(ang) * spd - 45,
+          size: i % 3 === 0 ? 7 : 5,
+          life: 0.45 + Math.random() * 0.25,
+          maxLife: 0.7,
+          color: colors[i % colors.length],
+        });
+      }
       if (particles.length > MAX_PARTICLES) {
         particles.splice(0, particles.length - MAX_PARTICLES);
       }
     };
 
-    const emitExplosion = (x, y, isFreeze, isShieldHit = false) => {
-      shockwaves.push({
-        x,
-        y,
-        r: 8,
-        rMax: isShieldHit ? 78 : isFreeze ? 74 : 58,
-        life: 0.38,
-        maxLife: 0.38,
-        color: isShieldHit ? [248, 113, 113] : isFreeze ? [125, 211, 252] : [251, 191, 36],
-      });
-
-      const debrisCount = isShieldHit ? 10 : 12;
-      for (let i = 0; i < debrisCount; i++) {
-        const ang = (Math.PI * 2 * i) / debrisCount + (Math.random() - 0.5) * 0.45;
-        const spd = 70 + Math.random() * 150;
-        pushParticle({
-          kind: "shard",
-          x,
-          y,
-          vx: Math.cos(ang) * spd,
-          vy: Math.sin(ang) * spd - 35,
-          size: 3 + Math.random() * 4.5,
-          rot: Math.random() * Math.PI * 2,
-          vrot: (Math.random() - 0.5) * 9,
-          life: 0.58 + Math.random() * 0.25,
-          maxLife: 0.83,
-          color: isShieldHit
-            ? [239, 68, 68]
-            : isFreeze
-              ? i % 2 === 0
-                ? [186, 230, 253]
-                : [56, 189, 248]
-              : i % 2 === 0
-                ? [124, 45, 18]
-                : [249, 115, 22],
-        });
-      }
-
-      for (let i = 0; i < 14; i++) {
-        const ang = Math.random() * Math.PI * 2;
-        const spd = 45 + Math.random() * 170;
-        pushParticle({
-          kind: "spark",
-          x,
-          y,
-          vx: Math.cos(ang) * spd,
-          vy: Math.sin(ang) * spd - 20,
-          size: 1.8 + Math.random() * 2.2,
-          life: 0.34 + Math.random() * 0.22,
-          maxLife: 0.56,
-          color: isShieldHit ? [254, 202, 202] : isFreeze ? [224, 242, 254] : [254, 240, 138],
-        });
-      }
-    };
-
-    const addPopup = (x, y, text, color = "#fef08a") => {
+    const addPopup = (x, y, text, color = "#15171c", bg = "#ffe787") => {
       popups.push({
-        x: Math.max(54, Math.min(viewW - 54, x)),
-        y: Math.max(26, y),
+        x: Math.max(60, Math.min(viewW - 60, x)),
+        y: Math.max(28, y),
         text,
         color,
+        bg,
         life: 0.95,
         maxLife: 0.95,
       });
@@ -570,16 +478,16 @@ export class ArcadeController {
       const stars = score >= 160 ? 3 : score >= 70 ? 2 : score >= 20 ? 1 : 0;
       this.destroy();
       this.renderResultPodium({
-        title: "Kết thúc Mưa Từ Vựng",
+        title: "Hoàn thành Mèo Vồ Cuộn Len",
         score,
         isNew,
         stars,
         metrics: [
           { label: "Đợt cao nhất", value: `Đợt ${wave}` },
-          { label: "Từ bắn hạ", value: String(destroyedCount) },
+          { label: "Cuộn len bắt được", value: String(caughtCount) },
           { label: "Combo tốt nhất", value: `${maxCombo}x` },
         ],
-        onRetry: () => this.startMeteorRain(cards, accent),
+        onRetry: () => this.startYarnRain(cards, accent),
       });
     };
 
@@ -599,258 +507,210 @@ export class ArcadeController {
         return;
       }
 
-      const hits = meteors
+      const hits = yarns
         .map((m, idx) => ({ m, idx }))
         .filter(({ m }) => m.wordLower === guess)
         .sort((a, b) => b.m.y - a.m.y);
 
       if (hits.length) {
         const { m, idx } = hits[0];
-        meteors.splice(idx, 1);
+        yarns.splice(idx, 1);
         combo += 1;
         if (combo > maxCombo) maxCombo = combo;
-        destroyedCount += 1;
+        caughtCount += 1;
         const pts = 10 + Math.min(30, combo * 2);
         score += pts;
+        catBounce = 1;
 
-        const tx = viewW / 2;
-        const ty = viewH - 22;
-        turretAngle = Math.atan2(m.y - ty, m.x - tx);
-        turretRecoil = 8;
-        muzzleFlash = 0.14;
-        if (!reduceMotion) shakeMag = Math.max(shakeMag, m.isFreeze ? 5 : 4);
-
-        const muzzleX = tx + Math.cos(turretAngle) * 20;
-        const muzzleY = ty + Math.sin(turretAngle) * 20;
-        lasers.push({
-          x1: muzzleX,
-          y1: muzzleY,
+        beams.push({
+          x1: viewW / 2,
+          y1: viewH - 42,
           x2: m.x,
           y2: m.y,
           life: 0.24,
           maxLife: 0.24,
-          isFreeze: m.isFreeze,
+          color: m.isFreeze ? "#38bdf8" : "#ffc93c",
         });
 
-        emitExplosion(m.x, m.y, m.isFreeze, false);
-        addPopup(m.x, m.y - 14, `+${pts}`, m.isFreeze ? "#7dd3fc" : "#fef08a");
+        emitPop(m.x, m.y, m.palette, false);
+        addPopup(m.x, m.y - 14, `+${pts} 🐾`, "#15171c", m.isFreeze ? "#bae6fd" : "#ffe787");
         if (combo >= 3) {
-          addPopup(m.x, m.y - 34, `${combo}x COMBO`, "#fb923c");
+          addPopup(m.x, m.y - 40, `MEOW ${combo}x!`, "#ffffff", "#ff6b9d");
+          setMood(`Tuyệt cú mèo! Combo ${combo}x!`);
+        } else {
+          setMood(`Bắt gọn "${m.card.word}"! Meow~`);
         }
         if (m.isFreeze) {
           frozenUntil = performance.now() + 4500;
-          addPopup(viewW / 2, viewH * 0.42, "ĐÓNG BĂNG!", "#bae6fd");
+          addPopup(viewW / 2, viewH * 0.42, "❄ LÀM CHẬM!", "#15171c", "#bae6fd");
         }
 
-        playLaserSfx();
-        playExplosionSfx(m.isFreeze);
+        playPawShootSfx();
+        playYarnPopSfx(m.isFreeze);
+        if (combo >= 2) this.after(() => playCuteMeowSfx("happy"), 70);
         playWordAudio(m.card, accent);
         updateHud();
       } else {
         combo = 0;
+        setMood("Meow?! Thử gõ lại nhé!");
         playMismatchSfx();
         updateHud();
       }
       updateLockStatus();
     });
 
-    spawnMeteor();
-    updateHud();
-    this.after(() => input.focus(), 40);
+    const drawPixelCatPlayer = (cx, baseY, lookX, bounce, ts) => {
+      const hop = Math.sin(bounce * Math.PI) * 14;
+      const y = Math.round(baseY - hop);
+      const x = Math.round(cx);
+      ctx.save();
+      // Swishing tail
+      const tailWag = Math.round(Math.sin(ts * 0.006) * 6);
+      ctx.fillStyle = "#15171c";
+      ctx.fillRect(x + 20, y - 16 + tailWag, 14, 8);
+      ctx.fillRect(x + 30, y - 24 + tailWag, 8, 12);
+      ctx.fillStyle = "#f59e0b";
+      ctx.fillRect(x + 22, y - 14 + tailWag, 10, 4);
+      ctx.fillRect(x + 32, y - 22 + tailWag, 4, 8);
+      ctx.fillStyle = "#fff8eb";
+      ctx.fillRect(x + 32, y - 24 + tailWag, 4, 4);
 
-    const drawMeteorBody = (m, isLocked, frozen, ts) => {
+      // Cute golden cat body & head
+      ctx.fillStyle = "#15171c";
+      ctx.fillRect(x - 22, y - 34, 44, 32);
+      ctx.fillRect(x - 20, y - 44, 12, 12); // left ear
+      ctx.fillRect(x + 8, y - 44, 12, 12); // right ear
+      // Golden fur
+      ctx.fillStyle = "#f6ba3d";
+      ctx.fillRect(x - 19, y - 31, 38, 26);
+      ctx.fillRect(x - 17, y - 41, 6, 10);
+      ctx.fillRect(x + 11, y - 41, 6, 10);
+      // Pink inner ears
+      ctx.fillStyle = "#ff9bb5";
+      ctx.fillRect(x - 16, y - 38, 4, 5);
+      ctx.fillRect(x + 12, y - 38, 4, 5);
+      // Cream muzzle & tummy
+      ctx.fillStyle = "#fff6e5";
+      ctx.fillRect(x - 11, y - 19, 22, 14);
+      // Expressive eyes tracking locked yarn
+      const ex = Math.max(-2, Math.min(2, Math.round(lookX * 2)));
+      ctx.fillStyle = "#15171c";
+      ctx.fillRect(x - 12 + ex, y - 26, 5, 5);
+      ctx.fillRect(x + 7 + ex, y - 26, 5, 5);
+      ctx.fillStyle = "#ffffff";
+      ctx.fillRect(x - 11 + ex, y - 25, 2, 2);
+      ctx.fillRect(x + 8 + ex, y - 25, 2, 2);
+      // Cute pink nose & happy smile
+      ctx.fillStyle = "#ff6b9d";
+      ctx.fillRect(x - 2, y - 18, 4, 3);
+      ctx.fillStyle = "#15171c";
+      ctx.fillRect(x - 5, y - 14, 10, 2);
+      // Cute front paws
+      ctx.fillStyle = "#15171c";
+      ctx.fillRect(x - 18, y - 8, 12, 8);
+      ctx.fillRect(x + 6, y - 8, 12, 8);
+      ctx.fillStyle = "#fff6e5";
+      ctx.fillRect(x - 16, y - 6, 8, 4);
+      ctx.fillRect(x + 8, y - 6, 8, 4);
+      ctx.restore();
+    };
+
+    const drawYarnBall = (m, isLocked, ts) => {
       ctx.save();
       ctx.translate(m.x, m.y);
 
-      if (m.isFreeze) {
-        // Cryo tapered frost tail
-        const tailH = 44 + (frozen ? 12 : 0);
-        const tailGrad = ctx.createLinearGradient(0, 0, 0, -tailH);
-        tailGrad.addColorStop(0, "rgba(186, 230, 253, 0.72)");
-        tailGrad.addColorStop(0.55, "rgba(56, 189, 248, 0.28)");
-        tailGrad.addColorStop(1, "rgba(2, 132, 199, 0)");
-        ctx.fillStyle = tailGrad;
-        ctx.beginPath();
-        ctx.moveTo(-m.radius * 0.65, 2);
-        ctx.lineTo(0, -tailH);
-        ctx.lineTo(m.radius * 0.65, 2);
-        ctx.closePath();
-        ctx.fill();
-
-        // Outer icy halo
-        ctx.fillStyle = "rgba(56, 189, 248, 0.22)";
-        ctx.beginPath();
-        ctx.arc(0, 0, m.radius + 9, 0, Math.PI * 2);
-        ctx.fill();
-
-        // Rotating 6-faceted ice crystal polygon
-        ctx.save();
-        ctx.rotate(m.rot);
-        const r = m.radius;
-        ctx.beginPath();
-        for (let i = 0; i < 6; i++) {
-          const a = (i * Math.PI) / 3 - Math.PI / 6;
-          const rr = i % 2 === 0 ? r : r * 0.86;
-          const px = Math.cos(a) * rr;
-          const py = Math.sin(a) * rr;
-          if (i === 0) ctx.moveTo(px, py);
-          else ctx.lineTo(px, py);
-        }
-        ctx.closePath();
-        const iceGrad = ctx.createLinearGradient(-r, -r, r, r);
-        iceGrad.addColorStop(0, "#f0f9ff");
-        iceGrad.addColorStop(0.45, "#7dd3fc");
-        iceGrad.addColorStop(1, "#0369a1");
-        ctx.fillStyle = iceGrad;
-        ctx.fill();
-        ctx.strokeStyle = "rgba(240, 249, 255, 0.9)";
-        ctx.lineWidth = 1.25;
-        ctx.stroke();
-
-        // Specular inner facet glint
-        ctx.fillStyle = "rgba(255, 255, 255, 0.48)";
-        ctx.beginPath();
-        ctx.moveTo(0, -r * 0.78);
-        ctx.lineTo(r * 0.42, -r * 0.12);
-        ctx.lineTo(-r * 0.3, r * 0.28);
-        ctx.closePath();
-        ctx.fill();
-        ctx.restore();
-      } else {
-        // Layered fiery plasma flame tail
-        const flicker = Math.sin(ts * 0.02 + m.x) * 6;
-        const tailH = 48 + flicker;
-        const tailGrad = ctx.createLinearGradient(0, 4, 0, -tailH);
-        tailGrad.addColorStop(0, "rgba(254, 240, 138, 0.86)");
-        tailGrad.addColorStop(0.35, "rgba(249, 115, 22, 0.56)");
-        tailGrad.addColorStop(1, "rgba(239, 68, 68, 0)");
-        ctx.fillStyle = tailGrad;
-        ctx.beginPath();
-        ctx.moveTo(-m.radius * 0.78, 4);
-        ctx.quadraticCurveTo(-m.radius * 0.35, -tailH * 0.65, 0, -tailH);
-        ctx.quadraticCurveTo(m.radius * 0.35, -tailH * 0.65, m.radius * 0.78, 4);
-        ctx.closePath();
-        ctx.fill();
-
-        // Soft glowing amber corona (concentric circle, no shadowBlur)
-        ctx.fillStyle = "rgba(249, 115, 22, 0.2)";
-        ctx.beginPath();
-        ctx.arc(0, 0, m.radius + 10, 0, Math.PI * 2);
-        ctx.fill();
-        ctx.fillStyle = "rgba(251, 191, 36, 0.18)";
-        ctx.beginPath();
-        ctx.arc(0, 2, m.radius + 5, 0, Math.PI * 2);
-        ctx.fill();
-
-        // Rotating 10-vertex bumpy magma rock hull
-        ctx.save();
-        ctx.rotate(m.rot);
-        ctx.beginPath();
-        const cnt = m.offsets.length;
-        for (let i = 0; i < cnt; i++) {
-          const a = (i / cnt) * Math.PI * 2;
-          const rr = m.radius * m.offsets[i];
-          const px = Math.cos(a) * rr;
-          const py = Math.sin(a) * rr;
-          if (i === 0) ctx.moveTo(px, py);
-          else ctx.lineTo(px, py);
-        }
-        ctx.closePath();
-        const rockGrad = ctx.createRadialGradient(-m.radius * 0.28, -m.radius * 0.34, 2, 0, m.radius * 0.22, m.radius * 1.15);
-        rockGrad.addColorStop(0, "#3b2319");
-        rockGrad.addColorStop(0.55, "#6b2b15");
-        rockGrad.addColorStop(0.88, "#ea580c");
-        rockGrad.addColorStop(1, "#fde047");
-        ctx.fillStyle = rockGrad;
-        ctx.fill();
-        ctx.strokeStyle = "rgba(253, 186, 116, 0.45)";
-        ctx.lineWidth = 1.1;
-        ctx.stroke();
-
-        // Dark craters
-        ctx.fillStyle = "rgba(28, 12, 6, 0.65)";
-        ctx.beginPath();
-        ctx.arc(-m.radius * 0.28, -m.radius * 0.18, m.radius * 0.24, 0, Math.PI * 2);
-        ctx.arc(m.radius * 0.32, m.radius * 0.18, m.radius * 0.18, 0, Math.PI * 2);
-        ctx.fill();
-
-        // Glowing magma crack
-        ctx.strokeStyle = "rgba(254, 240, 138, 0.72)";
-        ctx.lineWidth = 1.15;
-        ctx.beginPath();
-        ctx.moveTo(-m.radius * 0.12, m.radius * 0.46);
-        ctx.lineTo(m.radius * 0.14, m.radius * 0.16);
-        ctx.lineTo(-m.radius * 0.04, -m.radius * 0.1);
-        ctx.stroke();
-        ctx.restore();
-      }
-
-      // Rotating 4-corner holographic lock-on reticle
-      if (isLocked) {
-        ctx.save();
-        ctx.rotate(ts * 0.0022);
-        const rr = m.radius + 11;
-        const arm = 7;
-        ctx.strokeStyle = "#fef08a";
-        ctx.lineWidth = 2;
-        for (let c = 0; c < 4; c++) {
-          ctx.rotate(Math.PI / 2);
-          ctx.beginPath();
-          ctx.moveTo(rr - arm, -rr);
-          ctx.lineTo(rr, -rr);
-          ctx.lineTo(rr, -rr + arm);
-          ctx.stroke();
-        }
-        ctx.restore();
-      }
-
-      ctx.restore();
-
-      // High-contrast frosted meaning capsule clamped strictly inside canvas bounds
-      ctx.font = "600 13.5px 'Plus Jakarta Sans', system-ui, sans-serif";
-      const rawText = m.label.length > 26 ? `${m.label.slice(0, 25)}…` : m.label;
-      const prefix = m.isFreeze ? "❄ " : "";
-      const fullText = prefix + rawText;
-      const tw = Math.min(viewW - 24, Math.max(82, ctx.measureText(fullText).width + 26));
-      const pillH = 29;
-      const pillX = Math.max(12, Math.min(viewW - tw - 12, m.x - tw / 2));
-      const pillY = Math.min(viewH - 66, m.y + m.radius + 8);
-
-      drawRoundedRectPath(ctx, pillX, pillY, tw, pillH, 14.5);
-      ctx.fillStyle = "rgba(8, 17, 32, 0.9)";
-      ctx.fill();
-      ctx.strokeStyle = isLocked
-        ? "#fef08a"
-        : m.isFreeze
-          ? "#38bdf8"
-          : "rgba(251, 146, 60, 0.72)";
-      ctx.lineWidth = isLocked ? 1.8 : 1.25;
+      // Trailing curly yarn tail above ball
+      ctx.strokeStyle = "#15171c";
+      ctx.lineWidth = 4.5;
+      ctx.beginPath();
+      ctx.moveTo(0, -m.radius);
+      ctx.quadraticCurveTo(Math.sin(ts * 0.008 + m.x) * 10, -m.radius - 14, 4, -m.radius - 26);
+      ctx.stroke();
+      ctx.strokeStyle = m.palette.fill;
+      ctx.lineWidth = 2.2;
       ctx.stroke();
 
-      ctx.fillStyle = m.isFreeze ? "#e0f2fe" : "#f4f8ff";
+      // Yarn sphere
+      ctx.save();
+      ctx.rotate(m.rot);
+      ctx.fillStyle = m.palette.fill;
+      ctx.beginPath();
+      ctx.arc(0, 0, m.radius, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.lineWidth = 2.8;
+      ctx.strokeStyle = "#15171c";
+      ctx.stroke();
+
+      // Crisp yarn wrap arcs
+      ctx.strokeStyle = m.palette.mid;
+      ctx.lineWidth = 2;
+      ctx.beginPath();
+      ctx.arc(-4, -2, m.radius * 0.68, -0.8, 1.4);
+      ctx.stroke();
+      ctx.beginPath();
+      ctx.arc(5, 3, m.radius * 0.65, 2.2, 4.5);
+      ctx.stroke();
+      ctx.fillStyle = m.palette.hi;
+      ctx.fillRect(-7, -9, 6, 4);
+      ctx.restore();
+
+      // Golden lock target ring
+      if (isLocked) {
+        ctx.strokeStyle = "#15171c";
+        ctx.lineWidth = 2.5;
+        ctx.setLineDash([5, 4]);
+        ctx.beginPath();
+        ctx.arc(0, 0, m.radius + 7, 0, Math.PI * 2);
+        ctx.stroke();
+        ctx.setLineDash([]);
+      }
+      ctx.restore();
+
+      // Crisp white neo-brutalist meaning capsule (super easy on the eyes!)
+      ctx.font = "700 13.5px 'Be Vietnam Pro', system-ui, sans-serif";
+      const rawText = m.label.length > 26 ? `${m.label.slice(0, 25)}…` : m.label;
+      const fullText = (m.isFreeze ? "❄ " : "") + rawText;
+      const tw = Math.min(viewW - 24, Math.max(88, ctx.measureText(fullText).width + 26));
+      const pillH = 29;
+      const pillX = Math.max(12, Math.min(viewW - tw - 12, m.x - tw / 2));
+      const pillY = Math.min(viewH - 72, m.y + m.radius + 7);
+
+      // Hard offset neo-brutalist shadow
+      drawRoundedRectPath(ctx, pillX + 3, pillY + 3, tw, pillH, 10);
+      ctx.fillStyle = "#15171c";
+      ctx.fill();
+
+      drawRoundedRectPath(ctx, pillX, pillY, tw, pillH, 10);
+      ctx.fillStyle = isLocked ? "#ffe787" : "#ffffff";
+      ctx.fill();
+      ctx.strokeStyle = "#15171c";
+      ctx.lineWidth = 2.2;
+      ctx.stroke();
+
+      ctx.fillStyle = "#15171c";
       ctx.textAlign = "center";
       ctx.textBaseline = "middle";
       ctx.fillText(fullText, pillX + tw / 2, pillY + pillH / 2 + 0.5, tw - 14);
 
-      // Matched prefix pill above locked meteor
       if (isLocked && currentTyped) {
         const matched = m.wordLower.slice(0, currentTyped.length);
         const remain = "•".repeat(Math.max(0, m.wordLower.length - currentTyped.length));
         const tag = `${matched}${remain}`;
-        ctx.font = "600 12px 'JetBrains Mono', ui-monospace, monospace";
+        ctx.font = "800 12px 'JetBrains Mono', ui-monospace, monospace";
         const pw = Math.max(54, ctx.measureText(tag).width + 18);
         const px = Math.max(10, Math.min(viewW - pw - 10, m.x - pw / 2));
         const py = Math.max(8, m.y - m.radius - 28);
-        drawRoundedRectPath(ctx, px, py, pw, 22, 11);
-        ctx.fillStyle = "rgba(15, 23, 42, 0.92)";
+        drawRoundedRectPath(ctx, px, py, pw, 22, 7);
+        ctx.fillStyle = "#15171c";
         ctx.fill();
-        ctx.strokeStyle = "rgba(254, 240, 138, 0.85)";
-        ctx.lineWidth = 1.2;
-        ctx.stroke();
-        ctx.fillStyle = "#fef08a";
+        ctx.fillStyle = "#ffe787";
         ctx.fillText(tag, px + pw / 2, py + 11.5);
       }
     };
+
+    spawnYarn();
+    updateHud();
+    this.after(() => input.focus(), 40);
 
     const tick = (ts) => {
       if (ended) return;
@@ -858,290 +718,122 @@ export class ArcadeController {
       lastTs = ts;
       const w = viewW;
       const h = viewH;
-      const accentRgb = readThemeAccentRgb();
       const frozen = ts < frozenUntil;
       frostOverlay.classList.toggle("is-frozen", frozen);
 
-      ctx.save();
-      if (!reduceMotion && shakeMag > 0.15) {
-        const ox = (Math.random() - 0.5) * shakeMag * 2;
-        const oy = (Math.random() - 0.5) * shakeMag * 2;
-        ctx.translate(ox, oy);
-        shakeMag *= Math.pow(0.04, dt);
-      } else {
-        shakeMag = 0;
-      }
+      // 1. Bright sunny pastel sky gradient (matches TID cream/sky web aesthetic!)
+      const sky = ctx.createLinearGradient(0, 0, 0, h);
+      sky.addColorStop(0, frozen ? "#cdeeff" : "#d9f2ff");
+      sky.addColorStop(0.68, "#fff8eb");
+      sky.addColorStop(1, "#f2f6df");
+      ctx.fillStyle = sky;
+      ctx.fillRect(0, 0, w, h);
 
-      // 1. Pre-rendered sky backdrop blit
-      ctx.drawImage(bgCanvas, 0, 0, w, h);
-
-      // 2. Dynamic twinkling stars
-      for (const s of twinkleStars) {
-        const alpha = 0.28 + 0.62 * (0.5 + 0.5 * Math.sin(ts * 0.001 * s.speed + s.phase));
-        ctx.fillStyle = `rgba(248, 251, 255, ${alpha.toFixed(2)})`;
+      // Subtle 32px pixel grid lines matching the website
+      ctx.strokeStyle = "rgba(106, 128, 66, 0.08)";
+      ctx.lineWidth = 1;
+      for (let gx = 0; gx < w; gx += 32) {
         ctx.beginPath();
-        ctx.arc(s.x, s.y, s.r, 0, Math.PI * 2);
-        ctx.fill();
-      }
-
-      // 3. Cryo snowfall when frozen
-      if (frozen) {
-        if (snowflakes.length < 36 && Math.random() < 0.45) {
-          snowflakes.push({
-            x: Math.random() * w,
-            y: -6,
-            r: 1.5 + Math.random() * 2.2,
-            vy: 32 + Math.random() * 36,
-            vx: (Math.random() - 0.5) * 18,
-          });
-        }
-      }
-      for (let i = snowflakes.length - 1; i >= 0; i--) {
-        const f = snowflakes[i];
-        f.x += f.vx * dt;
-        f.y += f.vy * dt;
-        if (f.y > h + 8) {
-          snowflakes.splice(i, 1);
-          continue;
-        }
-        ctx.fillStyle = "rgba(224, 242, 254, 0.72)";
-        ctx.beginPath();
-        ctx.arc(f.x, f.y, f.r, 0, Math.PI * 2);
-        ctx.fill();
-      }
-
-      // 4. Spawn meteors
-      spawnTimer += dt;
-      const spawnInterval = Math.max(1.35, 2.95 - score * 0.0075);
-      if (spawnTimer >= spawnInterval && meteors.length < 6) {
-        spawnTimer = 0;
-        spawnMeteor();
-      }
-
-      // 5. Target lock & turret tracking
-      const lockedMeteor = findLockedMeteor();
-      const turretX = w / 2;
-      const turretY = h - 22;
-      const desiredAngle = lockedMeteor
-        ? Math.atan2(lockedMeteor.y - turretY, lockedMeteor.x - turretX)
-        : -Math.PI / 2 + Math.sin(ts * 0.0011) * 0.28;
-      turretAngle += (desiredAngle - turretAngle) * Math.min(1, dt * 10);
-      turretRecoil = Math.max(0, turretRecoil - dt * 38);
-      muzzleFlash = Math.max(0, muzzleFlash - dt);
-      shieldHitFlash = Math.max(0, shieldHitFlash - dt * 2.8);
-
-      // Dashed targeting sightline
-      if (lockedMeteor) {
-        ctx.save();
-        ctx.setLineDash([6, 6]);
-        ctx.strokeStyle = "rgba(254, 240, 138, 0.36)";
-        ctx.lineWidth = 1.4;
-        ctx.beginPath();
-        ctx.moveTo(turretX, turretY);
-        ctx.lineTo(lockedMeteor.x, lockedMeteor.y);
+        ctx.moveTo(gx, 0);
+        ctx.lineTo(gx, h);
         ctx.stroke();
-        ctx.restore();
+      }
+      for (let gy = 0; gy < h; gy += 32) {
+        ctx.beginPath();
+        ctx.moveTo(0, gy);
+        ctx.lineTo(w, gy);
+        ctx.stroke();
       }
 
-      // 6. Update & draw meteors
-      for (let i = meteors.length - 1; i >= 0; i--) {
-        const m = meteors[i];
-        m.y += m.vy * dt * (frozen ? 0.26 : 1);
+      // 2. Fluffy pixel clouds
+      for (const cl of clouds) {
+        if (!reduceMotion) cl.x += cl.spd * dt;
+        if (cl.x > w + 60) cl.x = -cl.w - 20;
+        ctx.fillStyle = "rgba(255, 255, 255, 0.9)";
+        ctx.fillRect(Math.round(cl.x), cl.y, cl.w, 16);
+        ctx.fillRect(Math.round(cl.x + 12), cl.y - 10, cl.w - 24, 12);
+      }
+
+      // 3. Soft olive meadow hills at bottom
+      ctx.fillStyle = "#95b55e";
+      ctx.beginPath();
+      ctx.moveTo(0, h);
+      ctx.quadraticCurveTo(w * 0.25, h - 78, w * 0.55, h - 42);
+      ctx.quadraticCurveTo(w * 0.82, h - 84, w, h - 40);
+      ctx.lineTo(w, h);
+      ctx.closePath();
+      ctx.fill();
+
+      ctx.fillStyle = hitFlash > 0.1 ? "#fca5a5" : "#6a8042";
+      ctx.fillRect(0, h - 34, w, 34);
+      ctx.fillStyle = "#15171c";
+      ctx.fillRect(0, h - 36, w, 3);
+
+      // 4. Spawn & update yarn balls
+      spawnTimer += dt;
+      const spawnInterval = Math.max(1.4, 2.9 - score * 0.007);
+      if (spawnTimer >= spawnInterval && yarns.length < 6) {
+        spawnTimer = 0;
+        spawnYarn();
+      }
+
+      const locked = findLockedYarn();
+      catLookX = locked ? (locked.x - w / 2) / (w / 2) : Math.sin(ts * 0.0014) * 0.6;
+      catBounce = Math.max(0, catBounce - dt * 3.4);
+      hitFlash = Math.max(0, hitFlash - dt * 2.5);
+
+      for (let i = yarns.length - 1; i >= 0; i--) {
+        const m = yarns[i];
+        m.y += m.vy * dt * (frozen ? 0.28 : 1);
         m.rot += m.vrot * dt * (frozen ? 0.35 : 1);
 
-        // Emit subtle trail motes
-        m.emberTimer += dt;
-        if (m.emberTimer >= (frozen ? 0.16 : 0.085)) {
-          m.emberTimer = 0;
-          pushParticle({
-            kind: "mote",
-            x: m.x + (Math.random() - 0.5) * m.radius * 0.9,
-            y: m.y - m.radius * 0.65,
-            vx: (Math.random() - 0.5) * 14,
-            vy: -18 - Math.random() * 24,
-            size: 1.4 + Math.random() * 1.8,
-            life: 0.42,
-            maxLife: 0.42,
-            color: m.isFreeze ? [186, 230, 253] : [251, 146, 60],
-          });
-        }
-
-        if (m.y >= h - 34) {
-          meteors.splice(i, 1);
+        if (m.y >= h - 44) {
+          yarns.splice(i, 1);
           lives -= 1;
           combo = 0;
-          shieldHitFlash = 1;
-          if (!reduceMotion) shakeMag = 9;
-          emitExplosion(m.x, h - 30, false, true);
-          addPopup(m.x, h - 62, "-1 KHIÊN", "#fca5a5");
+          hitFlash = 1;
+          emitPop(m.x, h - 40, m.palette, true);
+          addPopup(m.x, h - 72, "Lỡ rồi! -1 ♥", "#ffffff", "#dc2626");
+          setMood("Meow?! Lỡ mất 1 cuộn len rồi!");
           playShieldHitSfx();
           updateHud();
           updateLockStatus();
           if (lives <= 0) {
-            ctx.restore();
             endGame();
             return;
           }
           continue;
         }
-        drawMeteorBody(m, m === lockedMeteor, frozen, ts);
+        drawYarnBall(m, m === locked, ts);
       }
 
-      // 7. Curved hex energy shield horizon
-      const shieldRgb = frozen
-        ? [56, 189, 248]
-        : shieldHitFlash > 0.1
-          ? [248, 113, 113]
-          : lives === 1
-            ? [248, 113, 113]
-            : lives === 2
-              ? [251, 191, 36]
-              : accentRgb;
-      const pulseAlpha = lives === 1 && !frozen ? 0.55 + 0.35 * Math.sin(ts * 0.014) : 0.78;
-      ctx.beginPath();
-      ctx.moveTo(-16, h);
-      ctx.quadraticCurveTo(w / 2, h - 54, w + 16, h);
-      ctx.closePath();
-      ctx.fillStyle = rgbaStr(shieldRgb, 0.14 + shieldHitFlash * 0.22);
-      ctx.fill();
-
-      ctx.beginPath();
-      ctx.moveTo(-16, h - 2);
-      ctx.quadraticCurveTo(w / 2, h - 56, w + 16, h - 2);
-      ctx.strokeStyle = rgbaStr(shieldRgb, 0.28 + shieldHitFlash * 0.3);
-      ctx.lineWidth = 7;
-      ctx.stroke();
-
-      ctx.beginPath();
-      ctx.moveTo(-16, h - 2);
-      ctx.quadraticCurveTo(w / 2, h - 56, w + 16, h - 2);
-      ctx.strokeStyle = rgbaStr(shieldRgb, pulseAlpha);
-      ctx.lineWidth = 2;
-      ctx.stroke();
-
-      // Shimmer diagonal sweep along shield band
-      const shimmerX = ((ts * 0.11) % (w + 180)) - 90;
-      ctx.save();
-      ctx.beginPath();
-      ctx.moveTo(-16, h);
-      ctx.quadraticCurveTo(w / 2, h - 54, w + 16, h);
-      ctx.closePath();
-      ctx.clip();
-      ctx.fillStyle = rgbaStr([255, 255, 255], 0.12);
-      ctx.beginPath();
-      ctx.moveTo(shimmerX, h - 58);
-      ctx.lineTo(shimmerX + 46, h - 58);
-      ctx.lineTo(shimmerX + 18, h);
-      ctx.lineTo(shimmerX - 28, h);
-      ctx.closePath();
-      ctx.fill();
-      ctx.restore();
-
-      // 8. Multi-layer plasma beams
-      for (let i = lasers.length - 1; i >= 0; i--) {
-        const l = lasers[i];
-        l.life -= dt;
-        if (l.life <= 0) {
-          lasers.splice(i, 1);
+      // 5. Golden yarn paw-beams
+      for (let i = beams.length - 1; i >= 0; i--) {
+        const b = beams[i];
+        b.life -= dt;
+        if (b.life <= 0) {
+          beams.splice(i, 1);
           continue;
         }
-        const t = l.life / l.maxLife;
-        const midX = (l.x1 + l.x2) / 2 + (Math.random() - 0.5) * 9 * t;
-        const midY = (l.y1 + l.y2) / 2 + (Math.random() - 0.5) * 9 * t;
-        const beamRgb = l.isFreeze ? [125, 211, 252] : [251, 191, 36];
-
+        const a = b.life / b.maxLife;
         ctx.save();
-        ctx.lineCap = "round";
-        ctx.strokeStyle = rgbaStr(l.isFreeze ? [56, 189, 248] : accentRgb, 0.32 * t);
-        ctx.lineWidth = 10 * t + 2;
+        ctx.globalAlpha = a;
+        ctx.strokeStyle = "#15171c";
+        ctx.lineWidth = 7;
         ctx.beginPath();
-        ctx.moveTo(l.x1, l.y1);
-        ctx.lineTo(l.x2, l.y2);
+        ctx.moveTo(b.x1, b.y1);
+        ctx.lineTo(b.x2, b.y2);
         ctx.stroke();
-
-        ctx.strokeStyle = rgbaStr(beamRgb, 0.92 * t);
-        ctx.lineWidth = 3.2 * t + 0.8;
-        ctx.beginPath();
-        ctx.moveTo(l.x1, l.y1);
-        ctx.quadraticCurveTo(midX, midY, l.x2, l.y2);
-        ctx.stroke();
-
-        ctx.strokeStyle = rgbaStr([255, 255, 255], t);
-        ctx.lineWidth = 1.4;
-        ctx.beginPath();
-        ctx.moveTo(l.x1, l.y1);
-        ctx.lineTo(l.x2, l.y2);
+        ctx.strokeStyle = b.color;
+        ctx.lineWidth = 3.5;
         ctx.stroke();
         ctx.restore();
       }
 
-      // 9. Articulated rotating twin-barrel plasma turret
-      ctx.save();
-      ctx.translate(turretX, turretY);
-      ctx.save();
-      ctx.rotate(turretAngle);
-      const bx = 22 - turretRecoil;
-      ctx.fillStyle = "#64748b";
-      ctx.fillRect(0, -6.5, bx, 4);
-      ctx.fillRect(0, 2.5, bx, 4);
-      ctx.fillStyle = "#e2e8f0";
-      ctx.fillRect(2, -5.5, Math.max(2, bx - 4), 1.6);
-      ctx.fillRect(2, 3.5, Math.max(2, bx - 4), 1.6);
-      if (muzzleFlash > 0) {
-        const mfAlpha = muzzleFlash / 0.14;
-        ctx.fillStyle = rgbaStr([254, 240, 138], mfAlpha * 0.8);
-        ctx.beginPath();
-        ctx.arc(bx + 3, 0, 11 * mfAlpha, 0, Math.PI * 2);
-        ctx.fill();
-        ctx.fillStyle = rgbaStr([255, 255, 255], mfAlpha);
-        ctx.beginPath();
-        ctx.arc(bx + 2, 0, 5 * mfAlpha, 0, Math.PI * 2);
-        ctx.fill();
-      }
-      ctx.restore();
+      // 6. Golden pixel cat player on meadow
+      drawPixelCatPlayer(w / 2, h - 10, catLookX, catBounce, ts);
 
-      // Metallic turret dome
-      const domeGrad = ctx.createRadialGradient(-4, -5, 2, 0, 2, 18);
-      domeGrad.addColorStop(0, "#64748b");
-      domeGrad.addColorStop(1, "#0f172a");
-      ctx.fillStyle = domeGrad;
-      ctx.beginPath();
-      ctx.arc(0, 4, 18, Math.PI, 0);
-      ctx.closePath();
-      ctx.fill();
-      ctx.strokeStyle = rgbaStr(shieldRgb, 0.72);
-      ctx.lineWidth = 1.4;
-      ctx.stroke();
-
-      // Glowing turret core
-      ctx.fillStyle = rgbaStr(shieldRgb, 0.36);
-      ctx.beginPath();
-      ctx.arc(0, 0, 8.5, 0, Math.PI * 2);
-      ctx.fill();
-      ctx.fillStyle = frozen ? "#e0f2fe" : "#7dd3fc";
-      ctx.beginPath();
-      ctx.arc(0, 0, 4.2, 0, Math.PI * 2);
-      ctx.fill();
-      ctx.restore();
-
-      // 10. Shockwave rings
-      for (let i = shockwaves.length - 1; i >= 0; i--) {
-        const sw = shockwaves[i];
-        sw.life -= dt;
-        if (sw.life <= 0) {
-          shockwaves.splice(i, 1);
-          continue;
-        }
-        const p = 1 - sw.life / sw.maxLife;
-        const r = sw.r + (sw.rMax - sw.r) * (1 - Math.pow(1 - p, 3));
-        ctx.strokeStyle = rgbaStr(sw.color, (1 - p) * 0.78);
-        ctx.lineWidth = 2.6 * (1 - p) + 0.8;
-        ctx.beginPath();
-        ctx.arc(sw.x, sw.y, r, 0, Math.PI * 2);
-        ctx.stroke();
-      }
-
-      // 11. Debris shards, sparks, and trail motes
+      // 7. Crisp 8-bit confetti pixels
       for (let i = particles.length - 1; i >= 0; i--) {
         const p = particles[i];
         p.life -= dt;
@@ -1149,37 +841,20 @@ export class ArcadeController {
           particles.splice(i, 1);
           continue;
         }
-        const alpha = Math.max(0, p.life / p.maxLife);
-        if (p.kind === "shard") {
-          p.vy += 260 * dt;
-          p.vx *= Math.pow(0.28, dt);
-          p.rot += p.vrot * dt;
-          p.x += p.vx * dt;
-          p.y += p.vy * dt;
-          ctx.save();
-          ctx.translate(p.x, p.y);
-          ctx.rotate(p.rot);
-          ctx.fillStyle = rgbaStr(p.color, alpha);
-          ctx.beginPath();
-          ctx.moveTo(0, -p.size);
-          ctx.lineTo(p.size * 0.8, p.size * 0.45);
-          ctx.lineTo(-p.size * 0.7, p.size * 0.65);
-          ctx.closePath();
-          ctx.fill();
-          ctx.restore();
-        } else {
-          p.x += p.vx * dt;
-          p.y += p.vy * dt;
-          ctx.fillStyle = rgbaStr(p.color, alpha);
-          ctx.beginPath();
-          ctx.arc(p.x, p.y, p.size * alpha + 0.4, 0, Math.PI * 2);
-          ctx.fill();
-        }
+        p.vy += 320 * dt;
+        p.x += p.vx * dt;
+        p.y += p.vy * dt;
+        const a = Math.max(0, p.life / p.maxLife);
+        ctx.save();
+        ctx.globalAlpha = a;
+        ctx.fillStyle = "#15171c";
+        ctx.fillRect(Math.round(p.x) - 1, Math.round(p.y) - 1, p.size + 2, p.size + 2);
+        ctx.fillStyle = p.color;
+        ctx.fillRect(Math.round(p.x), Math.round(p.y), p.size, p.size);
+        ctx.restore();
       }
 
-      // 12. Rising score/status popups
-      ctx.textAlign = "center";
-      ctx.textBaseline = "middle";
+      // 8. Rising cute score popups
       for (let i = popups.length - 1; i >= 0; i--) {
         const pop = popups[i];
         pop.life -= dt;
@@ -1187,59 +862,92 @@ export class ArcadeController {
           popups.splice(i, 1);
           continue;
         }
-        pop.y -= 36 * dt;
+        pop.y -= 34 * dt;
         const a = Math.min(1, (pop.life / pop.maxLife) * 1.4);
         ctx.save();
         ctx.globalAlpha = a;
-        ctx.font = "700 14.5px 'Plus Jakarta Sans', system-ui, sans-serif";
-        ctx.fillStyle = "rgba(6, 12, 24, 0.78)";
-        ctx.fillText(pop.text, pop.x + 1, pop.y + 1.5);
+        ctx.font = "800 13px 'Be Vietnam Pro', system-ui, sans-serif";
+        const tw = ctx.measureText(pop.text).width + 18;
+        drawRoundedRectPath(ctx, pop.x - tw / 2, pop.y - 12, tw, 24, 8);
+        ctx.fillStyle = pop.bg;
+        ctx.fill();
+        ctx.strokeStyle = "#15171c";
+        ctx.lineWidth = 2;
+        ctx.stroke();
         ctx.fillStyle = pop.color;
-        ctx.fillText(pop.text, pop.x, pop.y);
+        ctx.textAlign = "center";
+        ctx.textBaseline = "middle";
+        ctx.fillText(pop.text, pop.x, pop.y + 0.5);
         ctx.restore();
       }
 
-      ctx.restore();
       this.rafId = requestAnimationFrame(tick);
     };
     this.rafId = requestAnimationFrame(tick);
   }
 
-  /* ================= 2. Lật Thẻ Ghép Cặp (Velvet Collector Card Table) ================= */
-  startMemoryMatch(cards, accent) {
-    const pairCount = Math.min(6, cards.length);
-    const selected = shuffle(cards).slice(0, pairCount);
-    const tiles = shuffle(
-      selected.flatMap((card) => [
-        { pairId: card.id, kind: "en", card },
-        { pairId: card.id, kind: "vi", card },
-      ])
-    );
-
-    let openIndexes = [];
-    const matchedIds = new Set();
-    let moves = 0;
+  /* ================= 2. Mèo Câu Cá Vàng (Sunny Koi Pond Reflex Catcher) ================= */
+  startCatFishCatcher(cards, accent) {
+    const totalRounds = Math.min(10, Math.max(6, cards.length));
+    const roundPool = shuffle(cards);
+    let roundIdx = 0;
+    let score = 0;
+    let lives = 3;
     let combo = 0;
     let maxCombo = 0;
-    let locked = false;
-    const startMs = Date.now();
+    let correctCount = 0;
+    let roundLocked = false;
+    let roundRemainingMs = 9500;
+    const ROUND_DURATION_MS = 9500;
+    let fishActors = [];
+    let currentTarget = null;
+    let lastTs = performance.now();
 
     this.container.innerHTML = `
-      <div class="game-stage-panel">
+      <div class="game-stage-panel is-pastel-stage">
         <div class="game-hud">
-          <strong>Lật Thẻ Ghép Cặp</strong>
+          <div class="hud-title-group">
+            ${renderCatHostBadge("Meow~ Câu đúng cá vàng nhé!")}
+            <span class="hud-wave-badge" id="fishRound">Vòng 1/${totalRounds}</span>
+          </div>
           <div class="hud-group">
-            <span class="hud-pill">Cặp: <strong id="matchPairs">0/${pairCount}</strong></span>
-            <span class="hud-pill hud-combo" id="matchComboPill">${icon("flame", 13)} <strong id="matchCombo">0</strong>x</span>
-            <span class="hud-pill">Lượt: <strong id="matchMoves">0</strong></span>
-            <span class="hud-pill">Thời gian: <strong id="matchTime">0s</strong></span>
+            <span class="hud-pill">Điểm: <strong id="fishScore">0</strong></span>
+            <span class="hud-pill hud-combo" id="fishComboPill">${icon("flame", 13)} <strong id="fishCombo">0</strong>x</span>
+            <span id="fishLives" class="lives-strip hud-pill" aria-label="3 mạng">${icon("heart", 15, "heart-full")}${icon("heart", 15, "heart-full")}${icon("heart", 15, "heart-full")}</span>
             ${renderSfxToggleBtn()}
           </div>
           <button class="btn btn-sm" id="gameCloseBtn" type="button">Thoát</button>
         </div>
-        <div class="match-table">
-          <div class="match-grid" id="matchGrid"></div>
+
+        <div class="fish-dock-bar">
+          <div class="fish-cat-fisher">
+            <span class="fish-cat-circle">
+              <img src="./img/mascots/mascot-arcade.webp" alt="Mèo câu cá" width="56" height="56" decoding="async" />
+            </span>
+          </div>
+          <div class="fish-target-bubble">
+            <div class="fish-target-top">
+              <span class="pos-badge" id="fishPosBadge">từ vựng</span>
+              <button type="button" class="btn btn-sm btn-yellow" id="fishHintAudioBtn" title="Nghe phát âm (R)">
+                ${icon("volume", 14)} Nghe gợi ý <span class="kbd">R</span>
+              </button>
+            </div>
+            <div class="fish-target-meaning" id="fishTargetMeaning">...</div>
+            <div class="fish-timer-track" aria-hidden="true">
+              <div class="fish-timer-fill" id="fishTimerFill" style="width:100%"></div>
+            </div>
+          </div>
         </div>
+
+        <div class="fish-pond" id="fishPond">
+          <div class="pond-lily is-l1" aria-hidden="true"></div>
+          <div class="pond-lily is-l2" aria-hidden="true"></div>
+          <div class="fish-lanes" id="fishLanes"></div>
+        </div>
+
+        <p class="page-sub" style="text-align:center;margin:10px auto 0;font-size:13px">
+          Chạm vào chú cá mang từ đúng hoặc bấm phím <span class="kbd">1</span>–<span class="kbd">4</span>
+        </p>
       </div>
     `;
 
@@ -1249,129 +957,241 @@ export class ArcadeController {
     });
     bindSfxToggle(this.container);
 
-    const grid = this.container.querySelector("#matchGrid");
-    const pairsEl = this.container.querySelector("#matchPairs");
-    const comboEl = this.container.querySelector("#matchCombo");
-    const comboPill = this.container.querySelector("#matchComboPill");
-    const movesEl = this.container.querySelector("#matchMoves");
-    const timeEl = this.container.querySelector("#matchTime");
+    const moodEl = this.container.querySelector("#gameCatMood");
+    const roundEl = this.container.querySelector("#fishRound");
+    const scoreEl = this.container.querySelector("#fishScore");
+    const comboEl = this.container.querySelector("#fishCombo");
+    const comboPill = this.container.querySelector("#fishComboPill");
+    const livesEl = this.container.querySelector("#fishLives");
+    const posBadge = this.container.querySelector("#fishPosBadge");
+    const meaningEl = this.container.querySelector("#fishTargetMeaning");
+    const timerFill = this.container.querySelector("#fishTimerFill");
+    const pondEl = this.container.querySelector("#fishPond");
+    const lanesEl = this.container.querySelector("#fishLanes");
 
-    this.timerId = setInterval(() => {
-      timeEl.textContent = `${Math.floor((Date.now() - startMs) / 1000)}s`;
-    }, 500);
-
-    const spawnTileBadge = (tileEl, text) => {
-      const badge = document.createElement("span");
-      badge.className = "match-float-badge";
-      badge.textContent = text;
-      tileEl.appendChild(badge);
-      this.after(() => badge.remove(), 820);
+    const setMood = (txt) => {
+      if (moodEl) moodEl.textContent = txt;
     };
 
-    tiles.forEach((tile, idx) => {
-      const btn = document.createElement("button");
-      btn.className = "match-tile";
-      btn.type = "button";
-      btn.dataset.index = String(idx);
-      const isEn = tile.kind === "en";
-      const backHtml = isEn
-        ? `<span class="match-tag is-en">ENG</span>
-           <strong class="match-word">${escapeHtml(tile.card.word)}</strong>
-           ${tile.card.ipa ? `<span class="ipa match-ipa">${escapeHtml(tile.card.ipa)}</span>` : ""}
-           <span class="match-sound-dot" aria-hidden="true">${icon("soundOn", 12)}</span>`
-        : `<span class="match-tag is-vi">VI</span>
-           ${tile.card.imageUrl ? `<img class="match-photo" src="${escapeHtml(tile.card.imageUrl)}" alt="" referrerpolicy="no-referrer" onerror="this.remove()" />` : ""}
-           <span class="match-meaning">${escapeHtml(tile.card.meaning)}</span>`;
+    const updateHud = () => {
+      roundEl.textContent = `Vòng ${Math.min(roundIdx + 1, totalRounds)}/${totalRounds}`;
+      scoreEl.textContent = String(score);
+      comboEl.textContent = String(combo);
+      comboPill.classList.toggle("is-hot", combo >= 2);
+      const alive = Math.max(0, lives);
+      const dead = Math.max(0, 3 - alive);
+      livesEl.innerHTML =
+        icon("heart", 15, "heart-full").repeat(alive) +
+        icon("heartOff", 15, "heart-empty").repeat(dead);
+      livesEl.setAttribute("aria-label", `${alive} mạng`);
+    };
 
-      btn.innerHTML = `
-        <div class="match-inner">
-          <div class="match-face match-front">
-            <span class="match-front-filigree" aria-hidden="true">
-              <svg width="30" height="30" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.45"><path d="M12 2L14.5 9.5L22 12L14.5 14.5L12 22L9.5 14.5L2 12L9.5 9.5L12 2Z"/></svg>
-            </span>
-          </div>
-          <div class="match-face match-back ${isEn ? "is-en" : "is-vi"}">${backHtml}</div>
-        </div>
-      `;
+    const finishGame = () => {
+      const isNew = recordHighScore("catcher", score);
+      const stars =
+        correctCount >= Math.ceil(totalRounds * 0.85)
+          ? 3
+          : correctCount >= Math.ceil(totalRounds * 0.55)
+            ? 2
+            : correctCount > 0
+              ? 1
+              : 0;
+      this.destroy();
+      this.renderResultPodium({
+        title: "Hoàn thành Mèo Câu Cá Vàng",
+        score,
+        isNew,
+        stars,
+        metrics: [
+          { label: "Cá câu đúng", value: `${correctCount}/${totalRounds}` },
+          { label: "Combo tốt nhất", value: `${maxCombo}x` },
+          { label: "Mạng còn lại", value: `${Math.max(0, lives)} ♥` },
+        ],
+        onRetry: () => this.startCatFishCatcher(cards, accent),
+      });
+    };
 
-      btn.addEventListener("click", () => {
-        if (locked || openIndexes.includes(idx) || matchedIds.has(tile.pairId)) return;
-        btn.classList.add("is-open");
-        playCardFlipSfx();
-        if (tile.kind === "en") playWordAudio(tile.card, accent);
-        openIndexes.push(idx);
+    const spawnRound = () => {
+      if (roundIdx >= totalRounds || lives <= 0) {
+        finishGame();
+        return;
+      }
+      roundLocked = false;
+      roundRemainingMs = ROUND_DURATION_MS;
+      currentTarget = roundPool[roundIdx % roundPool.length];
+      posBadge.textContent = currentTarget.pos || "từ vựng";
+      meaningEl.textContent = currentTarget.meaning;
 
-        if (openIndexes.length === 2) {
-          moves += 1;
-          movesEl.textContent = String(moves);
-          const [i1, i2] = openIndexes;
-          const t1 = tiles[i1];
-          const t2 = tiles[i2];
-          const el1 = grid.children[i1];
-          const el2 = grid.children[i2];
+      const distractors = shuffle(cards.filter((c) => c.id !== currentTarget.id)).slice(0, 3);
+      const options = shuffle([currentTarget, ...distractors]);
+      const styles = shuffle([...FISH_STYLES]);
+      const pondW = Math.max(320, pondEl.clientWidth || 680);
 
-          if (t1.pairId === t2.pairId && t1.kind !== t2.kind) {
-            matchedIds.add(t1.pairId);
-            combo += 1;
-            if (combo > maxCombo) maxCombo = combo;
-            comboEl.textContent = String(combo);
-            comboPill.classList.toggle("is-hot", combo >= 2);
-            el1.classList.add("is-matched", "just-matched");
-            el2.classList.add("is-matched", "just-matched");
-            spawnTileBadge(el2, combo >= 2 ? `Ghép đúng! ${combo}x` : "Ghép đúng!");
-            this.after(() => {
-              el1.classList.remove("just-matched");
-              el2.classList.remove("just-matched");
-            }, 680);
-            playMatchSfx(combo);
-            triggerBurstAtEl(el2, "good");
-            openIndexes = [];
-            pairsEl.textContent = `${matchedIds.size}/${pairCount}`;
+      lanesEl.innerHTML = "";
+      fishActors = options.map((card, i) => {
+        const lane = document.createElement("div");
+        lane.className = "fish-lane";
 
-            if (matchedIds.size === pairCount) {
-              const sec = Math.max(1, Math.floor((Date.now() - startMs) / 1000));
-              const comboBonus = maxCombo >= 2 ? maxCombo * 25 : 0;
-              const score = Math.max(80, Math.round(1000 - sec * 9 - moves * 14 + comboBonus));
-              const stars = moves <= pairCount + 3 ? 3 : moves <= pairCount + 7 ? 2 : 1;
-              const isNew = recordHighScore("match", score);
-              this.after(() => {
-                this.destroy();
-                this.renderResultPodium({
-                  title: "Hoàn thành Lật Thẻ Ghép Cặp",
-                  score,
-                  isNew,
-                  stars,
-                  metrics: [
-                    { label: "Thời gian", value: `${sec}s` },
-                    { label: "Số lượt lật", value: String(moves) },
-                    { label: "Combo tốt nhất", value: `${maxCombo}x` },
-                  ],
-                  onRetry: () => this.startMemoryMatch(cards, accent),
-                });
-              }, 480);
-            }
-          } else {
-            locked = true;
-            combo = 0;
-            comboEl.textContent = "0";
-            comboPill.classList.remove("is-hot");
-            el1.classList.add("is-wrong");
-            el2.classList.add("is-wrong");
-            playMismatchSfx();
-            this.after(() => {
-              el1?.classList.remove("is-open", "is-wrong");
-              el2?.classList.remove("is-open", "is-wrong");
-              openIndexes = [];
-              locked = false;
-            }, 680);
+        const btn = document.createElement("button");
+        btn.type = "button";
+        btn.className = "fish-swimmer";
+        btn.dataset.fishIdx = String(i);
+        const dir = i % 2 === 0 ? 1 : -1;
+        btn.innerHTML = `
+          <span class="fish-sprite-wrap ${dir < 0 ? "is-flipped" : ""}">
+            ${buildPixelFishSvg(styles[i % styles.length])}
+          </span>
+          <span class="fish-word-tag">
+            <span class="kbd">${i + 1}</span>
+            <strong>${escapeHtml(card.word)}</strong>
+          </span>
+        `;
+        btn.addEventListener("click", () => catchFish(i));
+        lane.appendChild(btn);
+        lanesEl.appendChild(lane);
+
+        const maxTravel = Math.max(60, pondW - 240);
+        const startX = (maxTravel * (0.15 + Math.random() * 0.65));
+        const speed = (58 + Math.min(48, roundIdx * 5) + Math.random() * 28) * dir;
+        return {
+          card,
+          el: btn,
+          spriteWrap: btn.querySelector(".fish-sprite-wrap"),
+          x: startX,
+          vx: speed,
+          bobPhase: Math.random() * Math.PI * 2,
+        };
+      });
+
+      updateHud();
+    };
+
+    const showSplashTag = (el, text, kind = "good") => {
+      if (!el) return;
+      const badge = document.createElement("span");
+      badge.className = `fish-splash-pop is-${kind}`;
+      badge.textContent = text;
+      el.appendChild(badge);
+      this.after(() => badge.remove(), 750);
+    };
+
+    const catchFish = (idx) => {
+      if (roundLocked) return;
+      const actor = fishActors[idx];
+      if (!actor) return;
+      roundLocked = true;
+
+      const isRight = actor.card.id === currentTarget.id;
+      if (isRight) {
+        combo += 1;
+        if (combo > maxCombo) maxCombo = combo;
+        correctCount += 1;
+        const speedBonus = Math.round((roundRemainingMs / ROUND_DURATION_MS) * 15);
+        const pts = 20 + speedBonus + Math.min(20, (combo - 1) * 5);
+        score += pts;
+        actor.el.classList.add("is-caught");
+        showSplashTag(actor.el, `+${pts} 🐾`, "good");
+        setMood(combo >= 2 ? `Cá vàng ngon tuyệt! ${combo}x!` : `Câu trúng "${currentTarget.word}"!`);
+        playSplashPlopSfx();
+        playMatchSfx(combo);
+        if (combo >= 2) this.after(() => playCuteMeowSfx("excited"), 90);
+        playWordAudio(currentTarget, accent);
+        triggerBurstAtEl(actor.el, "good");
+      } else {
+        combo = 0;
+        lives -= 1;
+        actor.el.classList.add("is-wrong");
+        const rightActor = fishActors.find((a) => a.card.id === currentTarget.id);
+        rightActor?.el.classList.add("is-correct-hint");
+        showSplashTag(actor.el, "Nhầm cá!", "bad");
+        setMood(`Meow?! Đáp án là "${currentTarget.word}"!`);
+        playMismatchSfx();
+        playCuteMeowSfx("oops");
+      }
+      updateHud();
+
+      this.after(() => {
+        roundIdx += 1;
+        spawnRound();
+      }, isRight ? 760 : 1050);
+    };
+
+    this.container.querySelector("#fishHintAudioBtn").addEventListener("click", () => {
+      if (currentTarget) {
+        playWordAudio(currentTarget, accent);
+        playTileClickSfx(true);
+      }
+    });
+
+    this.keydownHandler = (e) => {
+      if (e.ctrlKey || e.metaKey || e.altKey || roundLocked) return;
+      if (e.code === "Digit1") { e.preventDefault(); catchFish(0); }
+      else if (e.code === "Digit2") { e.preventDefault(); catchFish(1); }
+      else if (e.code === "Digit3") { e.preventDefault(); catchFish(2); }
+      else if (e.code === "Digit4") { e.preventDefault(); catchFish(3); }
+      else if (e.code === "KeyR" && currentTarget) {
+        e.preventDefault();
+        playWordAudio(currentTarget, accent);
+      }
+    };
+    window.addEventListener("keydown", this.keydownHandler);
+
+    const reduceMotion = isReducedMotion();
+    const animatePond = (ts) => {
+      const dt = Math.min(0.05, Math.max(0.001, (ts - lastTs) / 1000));
+      lastTs = ts;
+
+      if (!roundLocked) {
+        roundRemainingMs = Math.max(0, roundRemainingMs - dt * 1000);
+        const pct = (roundRemainingMs / ROUND_DURATION_MS) * 100;
+        timerFill.style.width = `${pct.toFixed(1)}%`;
+        timerFill.classList.toggle("is-low", pct < 28);
+
+        if (roundRemainingMs <= 0) {
+          roundLocked = true;
+          combo = 0;
+          lives -= 1;
+          const rightActor = fishActors.find((a) => a.card.id === currentTarget?.id);
+          rightActor?.el.classList.add("is-correct-hint");
+          setMood(`Hết giờ! Đáp án là "${currentTarget?.word || ""}"!`);
+          playMismatchSfx();
+          playCuteMeowSfx("oops");
+          updateHud();
+          this.after(() => {
+            roundIdx += 1;
+            spawnRound();
+          }, 950);
+        }
+      }
+
+      const pondW = Math.max(300, pondEl.clientWidth || 680);
+      for (const a of fishActors) {
+        const btnW = a.el.offsetWidth || 190;
+        const maxX = Math.max(12, pondW - btnW - 24);
+        if (!reduceMotion && !roundLocked) {
+          a.x += a.vx * dt;
+          if (a.x <= 8) {
+            a.x = 8;
+            a.vx = Math.abs(a.vx);
+            a.spriteWrap?.classList.remove("is-flipped");
+          } else if (a.x >= maxX) {
+            a.x = maxX;
+            a.vx = -Math.abs(a.vx);
+            a.spriteWrap?.classList.add("is-flipped");
           }
         }
-      });
-      grid.appendChild(btn);
-    });
+        const bobY = reduceMotion ? 0 : Math.sin(ts * 0.004 + a.bobPhase) * 3.2;
+        a.el.style.transform = `translate3d(${a.x.toFixed(1)}px, ${bobY.toFixed(1)}px, 0)`;
+      }
+
+      this.rafId = requestAnimationFrame(animatePond);
+    };
+
+    spawnRound();
+    this.rafId = requestAnimationFrame(animatePond);
   }
 
-  /* ================= 3. Nghe & Xếp Chữ (Zero-Flicker Acoustic Letterpress Arena) ================= */
+  /* ================= 3. Mèo Nghe & Ghép Chữ (Warm Cream Cat Sound Desk) ================= */
   startAudioScramble(cards, accent) {
     const totalRounds = Math.min(10, cards.length);
     const pool = shuffle(cards).slice(0, totalRounds);
@@ -1410,7 +1230,7 @@ export class ArcadeController {
         const isNew = recordHighScore("scramble", score);
         this.destroy();
         this.renderResultPodium({
-          title: "Hoàn thành Nghe & Xếp Chữ",
+          title: "Hoàn thành Mèo Nghe & Ghép Chữ",
           score,
           maxHint: `/ ${maxScore} điểm`,
           isNew,
@@ -1437,11 +1257,13 @@ export class ArcadeController {
       }).join("");
 
       this.container.innerHTML = `
-        <div class="game-stage-panel">
+        <div class="game-stage-panel is-pastel-stage">
           <div class="game-hud">
-            <strong>Nghe &amp; Xếp Chữ</strong>
+            <div class="hud-title-group">
+              ${renderCatHostBadge("Meow~ Nghe kỹ và ghép chữ nhé!")}
+              <span class="hud-wave-badge" id="scrambleRound">Vòng ${round + 1}/${totalRounds}</span>
+            </div>
             <div class="hud-group">
-              <span class="hud-pill">Vòng: <strong id="scrambleRound">${round + 1}/${totalRounds}</strong></span>
               <span class="hud-pill hud-combo ${streak >= 2 ? "is-hot" : ""}" id="scrambleStreakPill">${icon("flame", 13)} <strong id="scrambleStreak">${streak}</strong>x</span>
               <span class="hud-pill">Điểm: <strong id="scrambleScore">${score}</strong></span>
               ${renderSfxToggleBtn()}
@@ -1452,16 +1274,16 @@ export class ArcadeController {
           <div class="scramble-progress-track" id="scrambleProgress" aria-hidden="true">${progressHtml}</div>
 
           <div class="scramble-box">
-            <div class="scramble-soundstage">
+            <div class="scramble-soundstage is-cat-desk">
               ${card.imageUrl ? `<div class="scramble-photo"><img src="${escapeHtml(card.imageUrl)}" alt="" referrerpolicy="no-referrer" onerror="this.parentElement.remove()" /></div>` : ""}
               <div class="scramble-prompt-meta">
                 <span class="pos-badge">${cleanWord.length} ký tự</span>
                 <div class="meaning-vi scramble-meaning">${escapeHtml(card.meaning)}</div>
                 <div class="scramble-audio-row">
-                  <button class="audio-medallion" id="scrambleAudioBtn" type="button" title="Nghe phát âm Oxford (R)">
-                    ${icon("volume", 18)}
-                    <span>Nghe Oxford</span>
-                    <span class="kbd kbd-on-primary">R</span>
+                  <button class="btn btn-yellow" id="scrambleAudioBtn" type="button" title="Nghe phát âm (R)">
+                    ${icon("volume", 16)}
+                    <span>Nghe phát âm</span>
+                    <span class="kbd">R</span>
                   </button>
                   <div class="audio-eq" id="scrambleEq" aria-hidden="true">${eqBarsHtml}</div>
                 </div>
@@ -1490,6 +1312,7 @@ export class ArcadeController {
       const slotsEl = this.container.querySelector("#scrambleSlots");
       const poolEl = this.container.querySelector("#scramblePool");
       const feedbackEl = this.container.querySelector("#scrambleFeedback");
+      const moodEl = this.container.querySelector("#gameCatMood");
       const scoreEl = this.container.querySelector("#scrambleScore");
       const streakEl = this.container.querySelector("#scrambleStreak");
       const streakPill = this.container.querySelector("#scrambleStreakPill");
@@ -1522,7 +1345,7 @@ export class ArcadeController {
               removed.used = false;
               playTileClickSfx(false);
               feedbackEl.className = "scramble-feedback-pill";
-              feedbackEl.textContent = "Đã trả lại quân chữ. Tiếp tục ghép từ nhé!";
+              feedbackEl.textContent = "Đã trả lại chữ. Ghép tiếp nhé!";
               updateSlots();
               updatePool();
             }
@@ -1562,11 +1385,13 @@ export class ArcadeController {
             scoreEl.textContent = String(score);
             streakEl.textContent = String(streak);
             streakPill.classList.toggle("is-hot", streak >= 2);
+            if (moodEl) moodEl.textContent = streak >= 2 ? `Đỉnh quá meow! ${streak}x!` : "Chính xác rồi nya~!";
             updateSlots(popIdx, true);
             updatePool();
             feedbackEl.className = "scramble-feedback-pill is-correct";
-            feedbackEl.innerHTML = `<strong>Chính xác!</strong> ${escapeHtml(card.word)} ${card.ipa ? `<span class="ipa">${escapeHtml(card.ipa)}</span>` : ""}`;
+            feedbackEl.innerHTML = `<strong>Chính xác! 🐾</strong> ${escapeHtml(card.word)} ${card.ipa ? `<span class="ipa">${escapeHtml(card.ipa)}</span>` : ""}`;
             playMatchSfx(streak);
+            if (streak >= 2) this.after(() => playCuteMeowSfx("excited"), 80);
             playWordAudio(card, accent);
             pulseEqualizer(1500);
             triggerBurstAtEl(slotsEl, "good");
@@ -1578,14 +1403,16 @@ export class ArcadeController {
             streak = 0;
             streakEl.textContent = "0";
             streakPill.classList.remove("is-hot");
+            if (moodEl) moodEl.textContent = "Meow?! Thử đổi lại vị trí chữ nhé!";
             updateSlots(popIdx, false);
             updatePool();
             slotsEl.classList.remove("is-shaking");
             void slotsEl.offsetWidth;
             slotsEl.classList.add("is-shaking");
             playMismatchSfx();
+            playCuteMeowSfx("oops");
             feedbackEl.className = "scramble-feedback-pill is-wrong";
-            feedbackEl.innerHTML = `<strong>Chưa đúng:</strong> "${escapeHtml(attempt)}" — chạm vào ô chữ để sửa lại.`;
+            feedbackEl.innerHTML = `<strong>Chưa đúng:</strong> "${escapeHtml(attempt)}" — bấm ô chữ để sửa lại.`;
           }
         } else {
           feedbackEl.className = "scramble-feedback-pill";
@@ -1622,7 +1449,6 @@ export class ArcadeController {
       });
       this.container.querySelector("#scrambleHintBtn").addEventListener("click", () => {
         if (roundLocked) return;
-        // Backtrack mismatched tail if user already filled wrong letter(s)
         let matchLen = 0;
         while (matchLen < chosen.length && chosen[matchLen].ch === cleanWord[matchLen]) {
           matchLen += 1;

@@ -1,4 +1,4 @@
-const CACHE_NAME = "lexivault-shell-v17";
+const CACHE_NAME = "lexivault-shell-v19";
 const SHELL_ASSETS = [
   "./",
   "./index.html",
@@ -24,6 +24,16 @@ const SHELL_ASSETS = [
   "./img/logo-app.webp",
   "./img/mascots/mascot-cat-hero.webp",
   "./img/mascots/mascot-cat-hero-sheet.webp",
+  "./img/mascots/mascot-cat-yarn.webp",
+  "./img/mascots/mascot-cat-yarn-sheet.webp",
+  "./img/mascots/mascot-cat-butterfly.webp",
+  "./img/mascots/mascot-cat-butterfly-sheet.webp",
+  "./img/mascots/mascot-cat-nap.webp",
+  "./img/mascots/mascot-cat-nap-sheet.webp",
+  "./img/mascots/mascot-cat-scholar.webp",
+  "./img/mascots/mascot-cat-scholar-sheet.webp",
+  "./img/mascots/mascot-cat-fishbox.webp",
+  "./img/mascots/mascot-cat-fishbox-sheet.webp",
   "./img/mascots/mascot-srs.webp",
   "./img/mascots/mascot-decks.webp",
   "./img/mascots/mascot-import.webp",

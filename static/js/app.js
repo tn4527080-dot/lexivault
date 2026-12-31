@@ -75,7 +75,12 @@ import {
   setPixelBurstsEnabled,
   triggerBurst,
 } from "./scene3d.js";
-import { mountHeroCatStage } from "./hero_cat.js";
+import {
+  HERO_CAT_VARIANTS,
+  mountHeroCatStage,
+  normalizeHeroCatMode,
+  resolveSessionHeroCat,
+} from "./hero_cat.js";
 import {
   animateCardFollowThrough,
   animateDialogClose,
@@ -103,8 +108,10 @@ import {
   logoutAccount,
   onSyncStatus,
   registerAccount,
+  saveGoogleClientIdToServer,
   saveSyncConfig,
   scheduleDebouncedSync,
+  signInWithGoogle,
   syncNow,
 } from "./sync.js";
 import { ArcadeController } from "./games.js";
@@ -165,33 +172,33 @@ const THEMES = [
 const MASCOT_QUOTES = {
   cat: [
     "Meow! Bấm mình xem 4 bước học!",
-    "FSRS-7 siêu chuẩn 34 tham số!",
-    "Chơi cuộn len xong ôn 15 phút nhé!",
+    "Học vài phút mỗi ngày nhé!",
+    "Chơi cuộn len xong ôn bài nào!",
   ],
   srs: [
     "Ôn đúng lúc sắp quên!",
-    "Dual-Stability S_long + S_short!",
-    "Sẵn sàng bứt phá trí nhớ!",
+    "Mỗi ngày một chút là nhớ lâu!",
+    "Sẵn sàng ôn tập nào!",
   ],
   decks: [
     "Lật 1 lượt mở khóa Điền từ!",
-    "Bấm nghe Oxford để nhớ sâu!",
     "Chọn bộ từ yêu thích nhé!",
+    "Học đều tay mỗi ngày!",
   ],
   import: [
     "Thả file .xlsx/.csv vào đây!",
-    "Tự tra phát âm Oxford & ảnh!",
-    "Thêm thẳng vào bộ thẻ cũ!",
+    "Tự tìm phát âm & ảnh minh họa!",
+    "Thêm nhanh vào bộ thẻ có sẵn!",
   ],
   stats: [
-    "34 tham số FSRS-7 cá nhân hóa!",
+    "Xem tiến độ học của bạn!",
     "Dự báo lịch ôn 30 ngày tới!",
-    "Gom từ hay quên ôn tập trung!",
+    "Gom từ hay quên ôn riêng nhé!",
   ],
   arcade: [
-    "120 FPS mượt mà cực đã!",
-    "Gõ nhanh bắn thiên thạch nào!",
-    "Phá đảo kỷ lục Lật thẻ 3D!",
+    "Chơi cùng mèo vàng nào!",
+    "Câu cá vàng & vồ cuộn len!",
+    "Vừa chơi vừa ôn cực vui!",
   ],
 };
 const mascotQuoteCursor = {};
@@ -241,7 +248,7 @@ let pendingImportTargetDeckId = "";
 let arcade = null;
 let lastNonZeroVolume = 0.9;
 let modalSessionId = 0;
-let settingsSyncSubtab = "server";
+let settingsSyncSubtab = "google";
 let studyCoachMsg = "Lật thẻ để kiểm tra trí nhớ nhé!";
 let activeHeroCatCtrl = null;
 
@@ -377,7 +384,10 @@ function bindInteractiveMascots(rootEl) {
       playTileClickSfx(true);
       burstFromElement(visual, "mascot", true);
 
-      const quotes = MASCOT_QUOTES[kind] || MASCOT_QUOTES.cat;
+      const quotes =
+        kind === "cat"
+          ? resolveSessionHeroCat(getSettings().heroCatMode).quotes
+          : MASCOT_QUOTES[kind] || MASCOT_QUOTES.cat;
       const nextIdx = ((mascotQuoteCursor[kind] || 0) + 1) % quotes.length;
       mascotQuoteCursor[kind] = nextIdx;
       const bubble = btn.querySelector(".mascot-bubble");
@@ -412,10 +422,9 @@ function openQuickGuideModal() {
   openModal(`
     <div class="modal-head">
       <div class="row-inline" style="gap:10px">
-        <img src="./img/mascots/mascot-cat-hero.webp" alt="Mèo vàng LexiVault" width="54" height="44" style="display:block;object-fit:contain;image-rendering:pixelated" />
+        <img src="./img/mascots/mascot-cat-hero.webp" alt="Mèo vàng Torisfl" width="54" height="44" style="display:block;object-fit:contain;image-rendering:pixelated" />
         <div>
-          <h2>4 bước chinh phục từ vựng chuẩn FSRS-7</h2>
-          <div style="font-size:12.5px;color:var(--muted)">Thuật toán Dual-Stability 34 tham số thế hệ mới nhất</div>
+          <h2>4 bước học cùng mèo Torisfl</h2>
         </div>
       </div>
       <button type="button" class="btn btn-sm" id="closeModalBtn">Đóng</button>
@@ -424,29 +433,29 @@ function openQuickGuideModal() {
     <div class="guide-steps-grid">
       <div class="guide-step-card">
         <span class="guide-step-num">01</span>
-        <strong>Nhập bộ từ siêu tốc</strong>
-        <p style="margin:0;font-size:13px;color:var(--muted)">Kéo thả file <code>.xlsx/.csv</code> hoặc dán danh sách — tự tra phát âm chuẩn Oxford/Cambridge, IPA, định nghĩa &amp; ảnh.</p>
+        <strong>Nhập bộ từ</strong>
+        <p style="margin:0;font-size:13px;color:var(--muted)">Kéo thả file <code>.xlsx/.csv</code> hoặc dán danh sách từ — tự thêm phát âm &amp; ảnh.</p>
       </div>
       <div class="guide-step-card">
         <span class="guide-step-num">02</span>
-        <strong>Lật Flashcard mở khóa Điền từ</strong>
-        <p style="margin:0;font-size:13px;color:var(--muted)">Lướt 1 lượt Flashcard để làm quen mặt chữ và phát âm. Xong 1 lượt là tự động mở khóa chế độ Điền từ.</p>
+        <strong>Lật thẻ làm quen</strong>
+        <p style="margin:0;font-size:13px;color:var(--muted)">Học hết 1 lượt Lật thẻ để mở khóa chế độ Điền từ.</p>
       </div>
       <div class="guide-step-card">
         <span class="guide-step-num">03</span>
-        <strong>Ôn tập FSRS-7 (34 tham số)</strong>
-        <p style="margin:0;font-size:13px;color:var(--muted)">Trộn tự động Lật thẻ, Điền từ, Nghe chép, Trắc nghiệm. Theo dõi đồng thời trí nhớ dài hạn <code>S_long</code> &amp; ngắn hạn <code>S_short</code>.</p>
+        <strong>Ôn tập thông minh</strong>
+        <p style="margin:0;font-size:13px;color:var(--muted)">Trộn Lật thẻ, Điền từ, Nghe chép và Trắc nghiệm đúng lúc bạn sắp quên.</p>
       </div>
       <div class="guide-step-card">
         <span class="guide-step-num">04</span>
-        <strong>Chơi Arcade 120 FPS &amp; Tối ưu</strong>
-        <p style="margin:0;font-size:13px;color:var(--muted)">Giải trí với 3 game tốc độ cao, gom từ hay quên vào bộ riêng và chạy <strong>FSRS-7 Optimizer</strong> để cá nhân hóa lịch ôn.</p>
+        <strong>Chơi game ôn từ</strong>
+        <p style="margin:0;font-size:13px;color:var(--muted)">Thư giãn với 3 trò chơi mèo vàng và gom từ hay quên để luyện kỹ hơn.</p>
       </div>
     </div>
 
     <div class="row-inline" style="justify-content:flex-end;margin-top:16px">
-      <button type="button" class="btn btn-yellow" id="guideGoImportBtn">Nhập bộ từ ngay</button>
-      <button type="button" class="btn btn-arcade" id="guideStartSrsBtn">▶ BẮT ĐẦU ÔN SRS</button>
+      <button type="button" class="btn btn-yellow" id="guideGoImportBtn">Nhập từ</button>
+      <button type="button" class="btn btn-arcade" id="guideStartSrsBtn">▶ BẮT ĐẦU HỌC</button>
     </div>
   `);
   document.getElementById("closeModalBtn")?.addEventListener("click", closeModal);
@@ -516,7 +525,7 @@ function switchView(view) {
     const py = Math.min(window.innerHeight * 0.34, 300);
     triggerBurst(px, py, {
       preset: "page",
-      ring: true,
+      ring: false,
     });
   }
 }
@@ -587,8 +596,8 @@ function renderBentoDashboard(decks, allCards, logs) {
   const prog = getDeckProgress(allCards);
   const analytics = computeAnalytics(allCards, logs);
   const streak = computeStreak(logs);
-  const hs = getSettings().highScores || { rain: 0, match: 0, scramble: 0 };
-  const bestGameScore = Math.max(hs.rain || 0, hs.match || 0, hs.scramble || 0);
+  const hs = getSettings().highScores || { rain: 0, catcher: 0, match: 0, scramble: 0 };
+  const bestGameScore = Math.max(hs.rain || 0, hs.catcher || 0, hs.scramble || 0);
 
   const heroHost = document.getElementById("tidHeroStage");
   if (heroHost) {
@@ -596,22 +605,20 @@ function renderBentoDashboard(decks, allCards, logs) {
       activeHeroCatCtrl.destroy();
       activeHeroCatCtrl = null;
     }
+    const activeCat = resolveSessionHeroCat(getSettings().heroCatMode);
     heroHost.innerHTML = `
-      <section class="tid-hero" aria-label="Giới thiệu LexiVault FSRS-7">
+      <section class="tid-hero" aria-label="Trang chủ Torisfl">
         <span class="pixel-block-deco is-a" aria-hidden="true"></span>
         <span class="pixel-block-deco is-b" aria-hidden="true"></span>
         <div>
-          <span class="tid-hero-kicker">FSRS-7 • 34 THAM SỐ • 120 FPS</span>
           <h1 class="tid-hero-title">
             Chinh phục<br />
             <span class="tid-hero-sweep">Từ vựng Tiếng Anh<span class="tid-cursor-blink" aria-hidden="true"></span></span>
           </h1>
-          <p class="tid-hero-sub">
-            Lật thẻ, Điền từ, Nghe chép, Trắc nghiệm &amp; Game Arcade 120 FPS — tối ưu hóa lịch ôn bằng thuật toán Dual-Stability FSRS-7 mới nhất.
-          </p>
+          <p class="tid-hero-sub">Học nhẹ nhàng, nhớ bền lâu.</p>
           <div class="tid-hero-actions">
             <button type="button" class="btn btn-arcade" id="heroStartSrsBtn" ${prog.total === 0 ? "disabled" : ""}>
-              ▶ BẮT ĐẦU ÔN SRS (${prog.dueTotal})
+              ▶ BẮT ĐẦU HỌC (${prog.dueTotal})
             </button>
             <button type="button" class="btn btn-yellow" id="heroOpenGuideBtn">
               4 bước học <span class="tid-hero-cta-arrow" aria-hidden="true">→</span>
@@ -625,13 +632,13 @@ function renderBentoDashboard(decks, allCards, logs) {
             class="mascot-actor mascot-cat-btn"
             data-mascot="cat"
             data-mascot-action="guide"
-            aria-label="Mèo vàng pixel chơi cuộn len — Xem hướng dẫn 4 bước học"
+            aria-label="${escapeHtml(activeCat.name)} — Xem 4 bước học"
           >
-            <span class="mascot-bubble">Meow! Bấm mình xem 4 bước học!</span>
+            <span class="mascot-bubble">${escapeHtml(activeCat.quotes[0])}</span>
             <canvas
               id="heroCatCanvas"
               class="hero-cat-canvas"
-              width="320"
+              width="400"
               height="260"
             ></canvas>
           </button>
@@ -640,7 +647,7 @@ function renderBentoDashboard(decks, allCards, logs) {
     `;
     const heroCatCanvas = heroHost.querySelector("#heroCatCanvas");
     if (heroCatCanvas) {
-      activeHeroCatCtrl = mountHeroCatStage(heroCatCanvas);
+      activeHeroCatCtrl = mountHeroCatStage(heroCatCanvas, activeCat.id);
     }
     heroHost.querySelector("#heroStartSrsBtn")?.addEventListener("click", () => {
       if (prog.total > 0) startStudySession("__all__", "mixed", false);
@@ -651,54 +658,49 @@ function renderBentoDashboard(decks, allCards, logs) {
   const skillHost = document.getElementById("tidSkillStrip");
   if (skillHost) {
     skillHost.innerHTML = `
-      <div class="tid-skill-strip" role="navigation" aria-label="Lối tắt các kỹ năng">
+      <div class="tid-skill-strip" role="navigation" aria-label="Lối tắt các mục">
         <button type="button" class="tid-skill-item mascot-actor" data-mascot="srs" data-mascot-action="srs">
           <span class="mascot-bubble">Ôn đúng lúc sắp quên!</span>
           <span class="mascot-circle is-blue">
-            <img src="./img/mascots/mascot-srs.webp" alt="Ôn SRS FSRS-7" width="88" height="88" decoding="async" />
+            <img src="./img/mascots/mascot-srs.webp" alt="Ôn tập" width="96" height="96" decoding="async" />
           </span>
-          <span class="tid-skill-title">Ôn SRS FSRS-7</span>
-          <span class="tid-skill-sub">Trộn 4 dạng bài</span>
-          <span class="tid-skill-meta">${prog.dueTotal} đến hạn</span>
+          <span class="tid-skill-title">Ôn tập</span>
+          <span class="tid-skill-meta">${prog.dueTotal} cần ôn</span>
         </button>
 
         <button type="button" class="tid-skill-item mascot-actor" data-mascot="decks" data-mascot-action="decks">
           <span class="mascot-bubble">Lật 1 lượt mở Điền từ!</span>
           <span class="mascot-circle is-green">
-            <img src="./img/mascots/mascot-decks.webp" alt="Bộ thẻ từ vựng" width="88" height="88" decoding="async" />
+            <img src="./img/mascots/mascot-decks.webp" alt="Bộ thẻ" width="96" height="96" decoding="async" />
           </span>
-          <span class="tid-skill-title">Kho Bộ Thẻ</span>
-          <span class="tid-skill-sub">Flashcard &amp; Điền từ</span>
+          <span class="tid-skill-title">Bộ thẻ</span>
           <span class="tid-skill-meta">${decks.length} bộ · ${prog.total} từ</span>
         </button>
 
         <button type="button" class="tid-skill-item mascot-actor" data-mascot="import" data-mascot-action="import">
           <span class="mascot-bubble">Thả file vào đây nhé!</span>
           <span class="mascot-circle is-pink">
-            <img src="./img/mascots/mascot-import.webp" alt="Nhập file từ vựng" width="88" height="88" decoding="async" />
+            <img src="./img/mascots/mascot-import.webp" alt="Nhập từ" width="96" height="96" decoding="async" />
           </span>
-          <span class="tid-skill-title">Nhập Từ File</span>
-          <span class="tid-skill-sub">Tự tra Oxford &amp; ảnh</span>
+          <span class="tid-skill-title">Nhập từ</span>
           <span class="tid-skill-meta">.xlsx / .csv</span>
         </button>
 
         <button type="button" class="tid-skill-item mascot-actor" data-mascot="stats" data-mascot-action="stats">
-          <span class="mascot-bubble">34 tham số FSRS-7!</span>
+          <span class="mascot-bubble">Xem tiến độ của bạn!</span>
           <span class="mascot-circle is-purple">
-            <img src="./img/mascots/mascot-stats.webp" alt="Thống kê FSRS-7" width="88" height="88" decoding="async" />
+            <img src="./img/mascots/mascot-stats.webp" alt="Thống kê" width="96" height="96" decoding="async" />
           </span>
-          <span class="tid-skill-title">Thống Kê</span>
-          <span class="tid-skill-sub">Tối ưu cá nhân hóa</span>
+          <span class="tid-skill-title">Thống kê</span>
           <span class="tid-skill-meta">${analytics.trueRetention}% nhớ</span>
         </button>
 
         <button type="button" class="tid-skill-item mascot-actor" data-mascot="arcade" data-mascot-action="arcade">
-          <span class="mascot-bubble">120 FPS mượt cực đã!</span>
+          <span class="mascot-bubble">Chơi cùng mèo vàng nào!</span>
           <span class="mascot-circle is-gold">
-            <img src="./img/mascots/mascot-arcade.webp" alt="Giải trí Arcade" width="88" height="88" decoding="async" />
+            <img src="./img/mascots/mascot-arcade.webp" alt="Trò chơi" width="96" height="96" decoding="async" />
           </span>
-          <span class="tid-skill-title">Phòng Game</span>
-          <span class="tid-skill-sub">3 game 120 FPS</span>
+          <span class="tid-skill-title">Trò chơi</span>
           <span class="tid-skill-meta">Kỷ lục ${bestGameScore}</span>
         </button>
       </div>
@@ -709,20 +711,20 @@ function renderBentoDashboard(decks, allCards, logs) {
     <div class="bento-tile is-navy stagger-in" style="--stagger-i:0">
       <div class="bento-hero-top">
         <div>
-          <div class="stat-label">${icon("target", 15)} Hôm nay học gì</div>
+          <div class="stat-label">${icon("target", 15)} Hôm nay</div>
           <div class="stat-value" style="margin-top:4px">${prog.dueTotal} <span style="font-family:var(--font-sans);font-size:15px;font-weight:600;opacity:0.78">/ ${prog.total}</span></div>
         </div>
         <button type="button" class="btn btn-yellow btn-sm" id="heroQuickStudyBtn" ${prog.total === 0 ? "disabled" : ""}>
-          ${icon("sparkles", 14)} Ôn ngay
+          ${icon("sparkles", 14)} Học ngay
         </button>
       </div>
       ${buildMaturityBarHtml(analytics)}
     </div>
 
     <div class="bento-tile is-sky stagger-in" style="--stagger-i:1">
-      <div class="stat-label">${icon("checkCircle", 15)} Tỉ lệ nhớ FSRS-7</div>
+      <div class="stat-label">${icon("checkCircle", 15)} Tỉ lệ nhớ</div>
       <div class="stat-value">${analytics.trueRetention}%</div>
-      <div class="stat-label">${analytics.totalReviews} lượt · S_long ${analytics.avgStability}d</div>
+      <div class="stat-label">${analytics.totalReviews} lượt ôn</div>
     </div>
 
     <div class="bento-tile is-pink stagger-in" style="--stagger-i:2">
@@ -732,7 +734,7 @@ function renderBentoDashboard(decks, allCards, logs) {
     </div>
 
     <div class="bento-tile is-yellow stagger-in" style="--stagger-i:3">
-      <div class="stat-label">${icon("chart", 15)} Nhịp độ 28 ngày</div>
+      <div class="stat-label">${icon("chart", 15)} 28 ngày qua</div>
       <div class="heatmap-grid">${buildHeatmapCellsHtml(logs)}</div>
     </div>
   `;
@@ -794,10 +796,10 @@ function renderDashboard() {
             ${
               p.seenOnce > 0
                 ? `<button type="button" class="btn btn-primary" data-start-mixed="${escapeHtml(deck.id)}" ${noCards ? "disabled" : ""}>
-                    ${icon("sparkles", 15)} Ôn tập SRS
+                    ${icon("sparkles", 15)} Ôn tập
                   </button>`
                 : `<button type="button" class="btn btn-primary" data-start-flash="${escapeHtml(deck.id)}" ${noCards ? "disabled" : ""}>
-                    ${icon("cards", 15)} Học Flashcard
+                    ${icon("cards", 15)} Học thẻ
                   </button>`
             }
             <button type="button" class="btn ${p.isTypingUnlocked ? "btn-yellow" : ""}" data-start-typing="${escapeHtml(deck.id)}" ${!p.isTypingUnlocked ? `disabled title="${escapeHtml(lockTitle)}"` : ""}>
@@ -922,19 +924,12 @@ function renderStatsView() {
   root.innerHTML = `
     <div class="tid-page-banner is-purple">
       <div class="tid-banner-copy">
-        <span class="pixel-tag-pill">DUAL-STABILITY • 34 THAM SỐ</span>
-        <h1 class="tid-banner-title">Thống kê trí nhớ FSRS-7</h1>
-        <p class="tid-banner-sub">Theo dõi trí nhớ dài hạn S_long, ngắn hạn S_short, dự báo 30 ngày &amp; gom từ hay quên.</p>
-        <div class="row-inline" style="margin-top:10px">
-          <button type="button" class="btn btn-yellow" id="openFsrsFromStatsBtn">
-            ${icon("cpu", 15)} Tối ưu FSRS-7
-          </button>
-        </div>
+        <h1 class="tid-banner-title">Thống kê học tập</h1>
       </div>
-      <button type="button" class="mascot-actor is-banner-mascot" data-mascot="stats" aria-label="Mascot Thống kê">
-        <span class="mascot-bubble">34 tham số FSRS-7!</span>
+      <button type="button" class="mascot-actor is-banner-mascot" data-mascot="stats" aria-label="Mèo thống kê Torisfl">
+        <span class="mascot-bubble">Xem tiến độ của bạn!</span>
         <span class="mascot-circle is-purple">
-          <img src="./img/mascots/mascot-stats.webp" alt="Mascot Thống kê" width="88" height="88" decoding="async" />
+          <img src="./img/mascots/mascot-stats.webp" alt="Mèo thống kê Torisfl" width="96" height="96" decoding="async" />
         </span>
       </button>
     </div>
@@ -948,7 +943,7 @@ function renderStatsView() {
       <div class="bento-tile is-navy">
         <div class="stat-label">${icon("sparkles", 15)} Thuộc vững</div>
         <div class="stat-value">${analytics.masteredCount}</div>
-        <div class="stat-label">S_long ≥ 21 ngày</div>
+        <div class="stat-label">Đã nhớ chắc</div>
       </div>
       <div class="bento-tile is-yellow">
         <div class="stat-label">${icon("chart", 15)} 30 ngày tới</div>
@@ -964,13 +959,9 @@ function renderStatsView() {
 
     <div class="chart-card">
       <div class="chart-head">
-        <h2>FSRS-7 (34 tham số)</h2>
+        <h2>Phân bổ từ vựng</h2>
         <div class="row-inline">
-          <span class="count-chip"><strong>${isPersonalized ? "Cá nhân hóa" : "Chuẩn FSRS-7"}</strong></span>
           <span class="count-chip">Mục tiêu <strong>${Math.round((s.desiredRetention || 0.9) * 100)}%</strong></span>
-          <span class="count-chip">S_long TB <strong>${analytics.avgStability}d</strong></span>
-          <span class="count-chip">S_short TB <strong>${analytics.avgShortStability ?? 0}d</strong></span>
-          <span class="count-chip">Độ khó TB <strong>${analytics.avgDifficulty || "—"}/10</strong></span>
           ${analytics.suspendedCount ? `<span class="count-chip">Ẩn <strong>${analytics.suspendedCount}</strong></span>` : ""}
           ${analytics.buriedCount ? `<span class="count-chip">Hoãn <strong>${analytics.buriedCount}</strong></span>` : ""}
         </div>
@@ -1133,7 +1124,7 @@ function startStudySession(deckId, mode, practiceAll = false) {
         : mode;
 
   stopActiveRecognition();
-  studyCoachMsg = "Lật thẻ hoặc trả lời để FSRS-7 tính lịch ôn chuẩn nhất nhé!";
+  studyCoachMsg = "Lật thẻ hoặc trả lời để mèo vàng nhắc lịch ôn giúp bạn nhé!";
   studySession = {
     deckId,
     deckName: deck.name,
@@ -1331,7 +1322,7 @@ async function triggerPronunciationCheck() {
 }
 
 const MODE_LABELS = {
-  mixed: "Ôn SRS",
+  mixed: "Ôn tập",
   flashcard: "Lật thẻ",
   typing: "Điền từ",
   dictation: "Nghe chép",
@@ -1429,9 +1420,9 @@ function renderStudyView() {
   const studyCoachHtml = studySession.queue.length
     ? `
       <div class="study-coach-strip">
-        <button type="button" class="mascot-actor" data-mascot="srs" aria-label="Mascot FSRS-7 đồng hành">
+        <button type="button" class="mascot-actor" data-mascot="srs" aria-label="Mèo đồng hành Torisfl">
           <span class="mascot-circle is-blue">
-            <img src="./img/mascots/mascot-srs.webp" alt="Mascot FSRS-7" width="48" height="48" decoding="async" />
+            <img src="./img/mascots/mascot-srs.webp" alt="Mèo đồng hành Torisfl" width="48" height="48" decoding="async" />
           </span>
         </button>
         <div class="study-coach-msg" id="studyCoachMsg">${escapeHtml(studyCoachMsg)}</div>
@@ -1617,7 +1608,7 @@ function renderStudyView() {
       <div class="typing-card ${enterAnimClass}" id="activeCardWrapper">
         <div class="card-badge-row">
           ${card.pos ? `<span class="pos-badge">${escapeHtml(card.pos)}</span>` : ""}
-          <span class="source-badge">${isDictation ? "Nghe phát âm Oxford rồi gõ lại" : "Điền từ Tiếng Anh"}</span>
+          <span class="source-badge">${isDictation ? "Nghe phát âm rồi gõ lại" : "Điền từ Tiếng Anh"}</span>
         </div>
 
           ${
@@ -2109,10 +2100,10 @@ function selectQuizOption(idx) {
   studySession.suggestedRating = opt.isCorrect ? RATING.GOOD : RATING.AGAIN;
   if (opt.isCorrect) {
     studySession.correctCount += 1;
-    studyCoachMsg = "Chuẩn xác! Chọn mức đánh giá FSRS-7 bên dưới nhé.";
+    studyCoachMsg = "Chuẩn xác! Chọn mức nhớ bên dưới để tiếp tục nhé.";
     burstFromElement(document.getElementById("activeCardWrapper"), "good", true);
   } else {
-    studyCoachMsg = "Chưa đúng rồi — chọn Học lại để FSRS-7 nhắc sớm!";
+    studyCoachMsg = "Chưa đúng rồi — chọn Học lại để mèo nhắc sớm nhé!";
     burstFromElement(document.getElementById("activeCardWrapper"), "again", false);
   }
   playWordAudio(card, getSettings().audioAccent || "us");
@@ -2141,7 +2132,7 @@ function toggleFlip() {
   setTimeout(() => cardEl.classList.remove("is-flipping"), 640);
   burstFromElement(cardEl, "flip", studySession.flipped);
   studyCoachMsg = studySession.flipped
-    ? "Nhớ chính xác chứ? Đánh giá thật lòng để FSRS-7 lên lịch chuẩn!"
+    ? "Nhớ chính xác chứ? Chọn mức độ nhớ bên dưới nhé!"
     : "Lật thẻ để kiểm tra đáp án nhé!";
   const coachEl = document.getElementById("studyCoachMsg");
   if (coachEl) coachEl.textContent = studyCoachMsg;
@@ -2223,10 +2214,10 @@ function rateCurrentCard(rating) {
           ? "easy"
           : "good";
   const coachByRating = {
-    [RATING.AGAIN]: "Không sao! FSRS-7 đã hạ S_short để nhắc lại sớm giúp bạn nhớ chắc.",
-    [RATING.HARD]: "Cố lên! Thêm vài lượt nữa từ này sẽ vào trí nhớ dài hạn S_long.",
-    [RATING.GOOD]: "Quá chuẩn! FSRS-7 đã tăng độ ổn định S_long cho từ này.",
-    [RATING.EASY]: "Xuất sắc! FSRS-7 đẩy lịch ôn xa hơn để tiết kiệm thời gian.",
+    [RATING.AGAIN]: "Không sao! Mèo vàng sẽ nhắc lại từ này thật sớm nhé.",
+    [RATING.HARD]: "Cố lên! Thêm vài lượt nữa là bạn sẽ nhớ chắc từ này.",
+    [RATING.GOOD]: "Quá chuẩn! Mèo vàng đã ghi nhớ tiến độ của bạn.",
+    [RATING.EASY]: "Xuất sắc! Từ này sẽ được giãn lịch ôn xa hơn.",
   };
   studyCoachMsg = coachByRating[rating] || studyCoachMsg;
   burstFromElement(
@@ -2515,7 +2506,7 @@ async function runImport() {
   let enrichMap = {};
   if (enrich) {
     progWrap.hidden = false;
-    progText.textContent = `Đang tải Oxford, định nghĩa & từ đồng nghĩa: 0/${items.length}...`;
+    progText.textContent = `Đang tra phát âm, định nghĩa & hình ảnh: 0/${items.length}...`;
     progBar.style.width = "5%";
     progPct.textContent = "5%";
     try {
@@ -2525,7 +2516,7 @@ async function runImport() {
           const pct = Math.round((done / total) * 100);
           progBar.style.width = `${pct}%`;
           progPct.textContent = `${pct}%`;
-          progText.textContent = `Đang tải Oxford, định nghĩa & từ đồng nghĩa: ${done}/${total}...`;
+          progText.textContent = `Đang tra phát âm, định nghĩa & hình ảnh: ${done}/${total}...`;
         }
       );
     } catch {
@@ -2555,7 +2546,7 @@ async function runImport() {
     existingDeckId ||
     createDeck(
       newDeckName || `Bộ từ nhập ${new Date().toLocaleDateString("vi-VN")}`,
-      "Nhập từ file & tự động lấy phát âm Oxford, định nghĩa Anh–Anh, đồng nghĩa."
+      "Nhập từ file kèm phát âm và hình ảnh minh họa."
     ).id;
 
   const added = addCardsBatch(targetDeckId, enrichedItems);
@@ -2574,7 +2565,7 @@ async function runImport() {
   document.getElementById("importSourceLabel").textContent = "";
 
   const skipMsg = skippedCount > 0 ? `, bỏ qua ${skippedCount} từ trùng` : "";
-  showToast(`Đã nhập ${added.length} từ (${withAudio} có âm thanh Oxford, ${withDef} có định nghĩa Anh–Anh${skipMsg}).`, "success");
+  showToast(`Đã nhập ${added.length} từ (${withAudio} có âm thanh, ${withDef} có định nghĩa${skipMsg}).`, "success");
   switchView("decks");
 }
 
@@ -2591,9 +2582,10 @@ function renderArcadeMenu() {
       .join("");
   if ([...select.options].some((o) => o.value === prevVal)) select.value = prevVal;
 
-  const hs = getSettings().highScores || { rain: 0, match: 0, scramble: 0 };
+  const hs = getSettings().highScores || { rain: 0, catcher: 0, match: 0, scramble: 0 };
   document.getElementById("recordRain").textContent = `Kỷ lục: ${hs.rain || 0}`;
-  document.getElementById("recordMatch").textContent = `Kỷ lục: ${hs.match || 0}`;
+  const recCatcher = document.getElementById("recordCatcher");
+  if (recCatcher) recCatcher.textContent = `Kỷ lục: ${hs.catcher || 0}`;
   document.getElementById("recordScramble").textContent = `Kỷ lục: ${hs.scramble || 0}`;
   document.getElementById("arcadeMenu").hidden = false;
   document.getElementById("arcadeStage").hidden = true;
@@ -2848,7 +2840,7 @@ function openManageDeckModal(deckId) {
       <div class="field"><label>Từ tiếng Anh</label><input id="addWord" class="input" required placeholder="tranquil" /></div>
       <div class="field"><label>Nghĩa tiếng Việt</label><input id="addMeaning" class="input" required placeholder="yên bình" /></div>
       <div class="field"><label>Ví dụ (tùy chọn)</label><input id="addExample" class="input" placeholder="The lake is tranquil." /></div>
-      <div class="field" style="justify-content:flex-end"><button type="submit" class="btn btn-primary">Thêm từ + tìm Oxford</button></div>
+      <div class="field" style="justify-content:flex-end"><button type="submit" class="btn btn-primary">Thêm từ mới</button></div>
     </form>
 
     <div class="table-wrap">
@@ -3024,7 +3016,7 @@ function openSettingsModal(activeTab = "appearance", opts = {}) {
   openModal(
     `
     <div class="modal-head">
-      <h2>Cài đặt LexiVault</h2>
+      <h2>Cài đặt Torisfl</h2>
       <button type="button" class="btn btn-sm" id="closeModalBtn">Đóng</button>
     </div>
 
@@ -3061,6 +3053,8 @@ function openSettingsModal(activeTab = "appearance", opts = {}) {
 
   if (validTab === "appearance") {
     const currentTheme = normalizeThemeId(document.documentElement.dataset.theme || s.theme || "tid");
+    const currentCatMode = normalizeHeroCatMode(s.heroCatMode);
+    const activeCatNow = resolveSessionHeroCat(currentCatMode);
     const pixelCursorOn = s.enablePixelCursor !== false;
     const pixelBurstsOn = s.enablePixelBursts !== false;
 
@@ -3068,8 +3062,30 @@ function openSettingsModal(activeTab = "appearance", opts = {}) {
       <div style="display:flex;flex-direction:column;gap:14px">
         <div class="settings-section-card">
           <div class="settings-section-head">
-            <strong>Phong cách nền Pixel (6 chủ đề 120 FPS)</strong>
-            <span class="count-chip">Zero-Blur · 0 WebGL</span>
+            <strong>Mèo vàng trang chủ (5 kiểu hoạt ảnh)</strong>
+            <span class="count-chip">Đang hiện: ${escapeHtml(activeCatNow.shortLabel)}</span>
+          </div>
+          <div class="cat-variant-grid">
+            <button type="button" class="cat-variant-btn ${currentCatMode === "random" ? "is-active" : ""}" data-hero-cat-mode="random">
+              <span class="cat-variant-thumb is-random" aria-hidden="true">🎲</span>
+              <span class="cat-variant-name">Ngẫu nhiên</span>
+              <span class="cat-variant-sub">Đổi mỗi lần vào web</span>
+            </button>
+            ${HERO_CAT_VARIANTS.map(
+              (v) => `
+              <button type="button" class="cat-variant-btn ${currentCatMode === v.id ? "is-active" : ""}" data-hero-cat-mode="${v.id}">
+                <span class="cat-variant-thumb">
+                  <img src="${v.preview}" alt="${escapeHtml(v.name)}" width="96" height="62" loading="lazy" />
+                </span>
+                <span class="cat-variant-name">${escapeHtml(v.name)}</span>
+              </button>`
+            ).join("")}
+          </div>
+        </div>
+
+        <div class="settings-section-card">
+          <div class="settings-section-head">
+            <strong>Phong cách nền Pixel</strong>
           </div>
           <div class="settings-theme-grid">
             ${THEMES.map(
@@ -3103,6 +3119,24 @@ function openSettingsModal(activeTab = "appearance", opts = {}) {
         </div>
       </div>
     `;
+
+    body.querySelectorAll("[data-hero-cat-mode]").forEach((btn) => {
+      btn.addEventListener("click", () => {
+        const mode = normalizeHeroCatMode(btn.dataset.heroCatMode);
+        updateSettings({ heroCatMode: mode });
+        const picked = resolveSessionHeroCat(mode, mode === "random");
+        if (activeView === "decks") {
+          renderDashboard();
+        }
+        openSettingsModal("appearance");
+        showToast(
+          mode === "random"
+            ? `Đã bật mèo ngẫu nhiên (hiện tại: ${picked.name})!`
+            : `Đã đổi sang ${picked.name}!`,
+          "success"
+        );
+      });
+    });
 
     body.querySelectorAll("[data-settings-theme]").forEach((btn) => {
       btn.addEventListener("click", (e) => {
@@ -3413,11 +3447,15 @@ function openSettingsModal(activeTab = "appearance", opts = {}) {
     });
   } else {
     const cfg = loadSyncConfig();
-    const sub = settingsSyncSubtab || "server";
+    const sub = ["google", "server", "gist", "backup"].includes(settingsSyncSubtab)
+      ? settingsSyncSubtab
+      : "google";
+    const googleSvg = `<svg class="google-g-svg" width="18" height="18" viewBox="0 0 48 48" aria-hidden="true"><path fill="#EA4335" d="M24 9.5c3.54 0 6.71 1.22 9.21 3.6l6.85-6.85C35.9 2.38 30.47 0 24 0 14.62 0 6.51 5.38 2.56 13.22l7.98 6.19C12.43 13.72 17.74 9.5 24 9.5z"/><path fill="#4285F4" d="M46.98 24.55c0-1.57-.15-3.09-.38-4.55H24v9.02h12.94c-.58 2.96-2.26 5.48-4.78 7.18l7.73 6c4.51-4.18 7.09-10.36 7.09-17.65z"/><path fill="#FBBC05" d="M10.53 28.59c-.48-1.45-.76-2.99-.76-4.59s.27-3.14.76-4.59l-7.98-6.19C.92 16.46 0 20.12 0 24c0 3.88.92 7.54 2.56 10.78l7.97-6.19z"/><path fill="#34A853" d="M24 48c6.48 0 11.93-2.13 15.89-5.81l-7.73-6c-2.15 1.45-4.92 2.3-8.16 2.3-6.26 0-11.57-4.22-13.47-9.91l-7.98 6.19C6.51 42.62 14.62 48 24 48z"/></svg>`;
     body.innerHTML = `
       <div class="tabs" style="margin-bottom:14px">
-        <button type="button" class="tab-btn ${sub === "server" ? "is-active" : ""}" data-sync-sub="server">Server</button>
-        <button type="button" class="tab-btn ${sub === "gist" ? "is-active" : ""}" data-sync-sub="gist">GitHub Gist</button>
+        <button type="button" class="tab-btn ${sub === "google" ? "is-active" : ""}" data-sync-sub="google">Google</button>
+        <button type="button" class="tab-btn ${sub === "server" ? "is-active" : ""}" data-sync-sub="server">PIN</button>
+        <button type="button" class="tab-btn ${sub === "gist" ? "is-active" : ""}" data-sync-sub="gist">Gist</button>
         <button type="button" class="tab-btn ${sub === "backup" ? "is-active" : ""}" data-sync-sub="backup">Sao lưu</button>
       </div>
       <div id="syncTabBody"></div>
@@ -3427,13 +3465,190 @@ function openSettingsModal(activeTab = "appearance", opts = {}) {
     });
 
     const subBody = body.querySelector("#syncTabBody");
-    if (sub === "server") {
+    if (sub === "google") {
+      const isLocalIp = window.location.hostname === "127.0.0.1";
+      const currentOrigin = window.location.origin;
+      const localhostOrigin = isLocalIp
+        ? `${window.location.protocol}//localhost${window.location.port ? ":" + window.location.port : ""}`
+        : currentOrigin;
+      const lastSyncStr = cfg.lastSyncedAt
+        ? new Date(cfg.lastSyncedAt).toLocaleString("vi-VN")
+        : "Chưa đồng bộ";
+
+      if (cfg.authProvider === "google" && (cfg.token || cfg.googleEmail)) {
+        subBody.innerHTML = `
+          <div style="display:flex;flex-direction:column;gap:14px">
+            <div class="google-profile-card">
+              ${
+                cfg.googlePicture
+                  ? `<img class="google-profile-avatar" src="${escapeHtml(cfg.googlePicture)}" alt="" width="48" height="48" referrerpolicy="no-referrer" />`
+                  : `<span class="google-profile-avatar is-fallback">${googleSvg}</span>`
+              }
+              <div style="min-width:0;flex:1">
+                <div style="font-weight:800;font-size:15px;color:var(--ink)">${escapeHtml(cfg.googleName || "Tài khoản Google")}</div>
+                <div style="font-size:13px;color:var(--muted);word-break:break-all">${escapeHtml(cfg.googleEmail || cfg.username)}</div>
+                <div style="font-size:12px;color:var(--rating-good);font-weight:700;margin-top:2px">Google Drive &amp; Máy chủ • ${escapeHtml(lastSyncStr)}</div>
+              </div>
+            </div>
+            <div class="row-inline">
+              <button type="button" class="btn btn-primary" id="googleSyncNowBtn">${icon("refresh", 14)} Đồng bộ ngay</button>
+              <button type="button" class="btn" id="googleSwitchAccountBtn">${googleSvg} Đổi tài khoản</button>
+              <button type="button" class="btn btn-danger" id="googleLogoutBtn">Đăng xuất</button>
+            </div>
+          </div>
+        `;
+        subBody.querySelector("#googleSyncNowBtn")?.addEventListener("click", async () => {
+          const r = await syncNow();
+          if (r.ok) {
+            showToast("Đã đồng bộ với Google Drive & Máy chủ!", "success");
+            applyTheme(getSettings().theme);
+            renderDashboard();
+            openSettingsModal("sync", { syncSubtab: "google" });
+            return;
+          }
+          if (r.authError) {
+            try {
+              await signInWithGoogle({ silent: false });
+              showToast("Đã làm mới phiên Google & đồng bộ thành công!", "success");
+              applyTheme(getSettings().theme);
+              renderDashboard();
+              openSettingsModal("sync", { syncSubtab: "google" });
+            } catch (err) {
+              showToast(err.message || "Không thể làm mới phiên Google.", "error");
+            }
+          } else {
+            showToast(r.error || "Không thể đồng bộ lúc này.", "error");
+          }
+        });
+        subBody.querySelector("#googleSwitchAccountBtn")?.addEventListener("click", async () => {
+          try {
+            await signInWithGoogle({ silent: false });
+            showToast("Đã chuyển tài khoản Google & đồng bộ!", "success");
+            applyTheme(getSettings().theme);
+            renderDashboard();
+            openSettingsModal("sync", { syncSubtab: "google" });
+          } catch (err) {
+            showToast(err.message || "Đăng nhập Google thất bại.", "error");
+          }
+        });
+        subBody.querySelector("#googleLogoutBtn")?.addEventListener("click", () => {
+          logoutAccount();
+          showToast("Đã đăng xuất khỏi Google.", "info");
+          openSettingsModal("sync", { syncSubtab: "google" });
+        });
+      } else {
+        const hasClientId = Boolean(cfg.googleClientId);
+        subBody.innerHTML = `
+          <div style="display:flex;flex-direction:column;gap:14px">
+            ${
+              hasClientId
+                ? `<div class="settings-section-card" style="align-items:flex-start">
+                    <div style="font-size:13.5px;color:var(--ink-secondary)">
+                      Đăng nhập 1 chạm bằng Gmail để tự động lưu &amp; gộp tiến độ giữa <strong>Điện thoại</strong> và <strong>Laptop</strong> qua Google Drive cá nhân — không lo mất sao lưu khi vào lại web.
+                    </div>
+                    ${
+                      isLocalIp
+                        ? `<div class="info-box" style="width:100%;font-size:12.5px">
+                            Google yêu cầu địa chỉ <code>localhost</code> thay vì <code>127.0.0.1</code> khi thử trên máy tính.
+                            <a href="${escapeHtml(localhostOrigin)}" style="font-weight:800;color:var(--accent);margin-left:4px">Mở bằng ${escapeHtml(localhostOrigin)} →</a>
+                          </div>`
+                        : ""
+                    }
+                    <button type="button" class="btn btn-google-signin" id="googleSignInBtn">
+                      ${googleSvg}
+                      <span>Đăng nhập bằng Google</span>
+                    </button>
+                  </div>`
+                : `<div class="info-box" style="font-size:13.5px">
+                    <strong>Đăng nhập Google (đồng bộ Điện thoại &amp; Laptop):</strong><br/>
+                    Dán mã <code>Google OAuth Client ID</code> 1 lần duy nhất ở bên dưới. Máy chủ sẽ tự lưu để lần sau mở trên điện thoại chỉ cần bấm 1 nút <strong>Đăng nhập bằng Google</strong>.
+                  </div>`
+            }
+
+            <details class="settings-section-card" ${hasClientId ? "" : "open"}>
+              <summary style="cursor:pointer;font-weight:800;font-size:13.5px;color:var(--ink)">
+                ${hasClientId ? "Cấu hình Google Client ID" : "Thiết lập Google Client ID (1 lần duy nhất)"}
+              </summary>
+              <form id="googleClientIdForm" style="display:flex;flex-direction:column;gap:10px;margin-top:10px">
+                <div class="field">
+                  <label for="googleClientIdInput">Google Web Client ID</label>
+                  <input id="googleClientIdInput" class="input" value="${escapeHtml(cfg.googleClientId || "")}" placeholder="1234567890-xxxx.apps.googleusercontent.com" />
+                </div>
+                <div class="row-inline">
+                  <button type="submit" class="btn btn-primary btn-sm">Lưu &amp; Bật Google</button>
+                  <button type="button" class="btn btn-sm" id="copyOriginBtn">Sao chép Origin (${escapeHtml(localhostOrigin)})</button>
+                </div>
+              </form>
+              <ol style="margin:10px 0 0;padding-left:18px;font-size:12.5px;color:var(--muted);display:flex;flex-direction:column;gap:5px">
+                <li>Mở <a href="https://console.cloud.google.com/apis/library/drive.googleapis.com" target="_blank" rel="noopener" style="color:var(--accent);font-weight:700">Google Drive API</a> và bấm <strong>Enable</strong>.</li>
+                <li>Vào <a href="https://console.cloud.google.com/apis/credentials" target="_blank" rel="noopener" style="color:var(--accent);font-weight:700">Google Cloud Credentials</a> → <strong>Create Credentials → OAuth client ID → Web application</strong>.</li>
+                <li>Thêm link web vào ô <strong>Authorized JavaScript origins</strong> (ví dụ <code>${escapeHtml(localhostOrigin)}</code> và <code>https://flashcard-hu8k.onrender.com</code>), rồi dán mã Client ID vào ô trên.</li>
+              </ol>
+            </details>
+          </div>
+        `;
+
+        // Auto-sync googleClientId from server if empty on this device
+        if (!hasClientId) {
+          fetchServerHealth().then((health) => {
+            if (mySid !== modalSessionId) return;
+            if (health?.googleClientId) {
+              openSettingsModal("sync", { syncSubtab: "google" });
+            }
+          });
+        }
+
+        subBody.querySelector("#googleSignInBtn")?.addEventListener("click", async (e) => {
+          const btn = e.currentTarget;
+          btn.disabled = true;
+          try {
+            const res = await signInWithGoogle({ silent: false });
+            showToast(
+              res.driveSynced
+                ? `Đăng nhập Google thành công (${res.email || res.name}) & đã sao lưu Google Drive!`
+                : `Đăng nhập Google thành công (${res.email || res.name})!`,
+              "success"
+            );
+            applyTheme(getSettings().theme);
+            renderDashboard();
+            openSettingsModal("sync", { syncSubtab: "google" });
+          } catch (err) {
+            showToast(err.message || "Đăng nhập Google thất bại.", "error");
+            btn.disabled = false;
+          }
+        });
+
+        subBody.querySelector("#googleClientIdForm")?.addEventListener("submit", async (e) => {
+          e.preventDefault();
+          const cid = document.getElementById("googleClientIdInput")?.value.trim() || "";
+          try {
+            await saveGoogleClientIdToServer(cid);
+            showToast(
+              cid ? "Đã lưu Google Client ID! Bạn có thể bấm Đăng nhập bằng Google ngay." : "Đã xóa Google Client ID.",
+              "success"
+            );
+            openSettingsModal("sync", { syncSubtab: "google" });
+          } catch (err) {
+            showToast(err.message || "Google Client ID không hợp lệ.", "error");
+          }
+        });
+
+        subBody.querySelector("#copyOriginBtn")?.addEventListener("click", async () => {
+          try {
+            await navigator.clipboard.writeText(localhostOrigin);
+            showToast(`Đã sao chép: ${localhostOrigin}`, "success");
+          } catch {
+            showToast(`Origin của bạn: ${localhostOrigin}`, "info");
+          }
+        });
+      }
+    } else if (sub === "server") {
       subBody.innerHTML = `
         <div style="display:flex;flex-direction:column;gap:12px">
           <div id="syncLanInfo"></div>
           ${
-            cfg.token
-              ? `<div class="info-box">Tài khoản: <strong>@${escapeHtml(cfg.username)}</strong></div>
+            cfg.token && cfg.authProvider !== "google"
+              ? `<div class="info-box">Tài khoản: <strong>@${escapeHtml(cfg.username)}</strong>${cfg.rememberLogin !== false && cfg.savedPin ? ' <span class="source-badge" style="margin-left:6px">Tự khôi phục phiên</span>' : ""}</div>
                  <div class="row-inline">
                    <button type="button" class="btn btn-primary" id="syncNowBtn">Đồng bộ ngay</button>
                    <button type="button" class="btn btn-danger" id="logoutBtn">Đăng xuất</button>
@@ -3441,6 +3656,10 @@ function openSettingsModal(activeTab = "appearance", opts = {}) {
               : `<form id="syncAuthForm" style="display:flex;flex-direction:column;gap:10px">
                    <div class="field"><label>Tài khoản</label><input id="syncUsername" class="input" required placeholder="minh_english" /></div>
                    <div class="field"><label>Mã PIN (≥ 4 ký tự)</label><input id="syncPin" class="input" type="password" required minlength="4" placeholder="••••" /></div>
+                   <label class="uiverse-switch-row">
+                     <span class="uiverse-switch"><input type="checkbox" id="syncRememberToggle" checked /><span class="uiverse-slider"></span></span>
+                     <span>Tự duy trì đăng nhập &amp; chống lỗi khi vào lại web</span>
+                   </label>
                    <div class="row-inline">
                      <button type="submit" class="btn btn-primary" data-auth-mode="register">Đăng ký</button>
                      <button type="button" class="btn" id="syncLoginBtn">Đăng nhập</button>
@@ -3468,9 +3687,12 @@ function openSettingsModal(activeTab = "appearance", opts = {}) {
       subBody.querySelector("#syncAuthForm")?.addEventListener("submit", async (e) => {
         e.preventDefault();
         try {
+          const remember = document.getElementById("syncRememberToggle")?.checked !== false;
           await registerAccount(
             document.getElementById("syncUsername").value,
-            document.getElementById("syncPin").value
+            document.getElementById("syncPin").value,
+            "",
+            remember
           );
           showToast("Đã tạo tài khoản đồng bộ!", "success");
           openSettingsModal("sync", { syncSubtab: "server" });
@@ -3481,9 +3703,12 @@ function openSettingsModal(activeTab = "appearance", opts = {}) {
       });
       subBody.querySelector("#syncLoginBtn")?.addEventListener("click", async () => {
         try {
+          const remember = document.getElementById("syncRememberToggle")?.checked !== false;
           await loginAccount(
             document.getElementById("syncUsername").value,
-            document.getElementById("syncPin").value
+            document.getElementById("syncPin").value,
+            "",
+            remember
           );
           showToast("Đăng nhập & đồng bộ thành công!", "success");
           openSettingsModal("sync", { syncSubtab: "server" });
@@ -3531,7 +3756,7 @@ function openSettingsModal(activeTab = "appearance", opts = {}) {
         const blob = exportBackupBlob();
         const a = document.createElement("a");
         a.href = URL.createObjectURL(blob);
-        a.download = `lexivault-backup-${new Date().toISOString().slice(0, 10)}.lexivault.json`;
+        a.download = `torisfl-backup-${new Date().toISOString().slice(0, 10)}.json`;
         a.click();
         URL.revokeObjectURL(a.href);
       });
@@ -3553,7 +3778,7 @@ function openSettingsModal(activeTab = "appearance", opts = {}) {
   }
 }
 
-function openSyncModal(activeTab = "server") {
+function openSyncModal(activeTab = "google") {
   openSettingsModal("sync", { syncSubtab: activeTab });
 }
 
@@ -3716,11 +3941,28 @@ async function bootstrap() {
   await initStorage();
   setOnMutation(() => scheduleDebouncedSync(1500));
 
-  onSyncStatus(({ state, message }) => {
+  onSyncStatus(({ state, message, config }) => {
     const pill = document.getElementById("openSyncBtn");
     const txt = document.getElementById("syncStatusText");
+    if (!pill || !txt) return;
     pill.dataset.state = state;
     txt.textContent = message;
+    let avatarEl = pill.querySelector(".sync-avatar");
+    const pic = config?.authProvider === "google" ? config.googlePicture : "";
+    if (pic) {
+      if (!avatarEl) {
+        avatarEl = document.createElement("img");
+        avatarEl.className = "sync-avatar";
+        avatarEl.alt = "";
+        avatarEl.width = 20;
+        avatarEl.height = 20;
+        avatarEl.referrerPolicy = "no-referrer";
+        pill.insertBefore(avatarEl, txt);
+      }
+      avatarEl.src = pic;
+    } else if (avatarEl) {
+      avatarEl.remove();
+    }
   });
 
   applyTheme(getSettings().theme || "tid");
@@ -3822,7 +4064,7 @@ async function bootstrap() {
     const blob = new Blob(["\uFEFF" + SAMPLE_CSV_CONTENT], { type: "text/csv;charset=utf-8" });
     const a = document.createElement("a");
     a.href = URL.createObjectURL(blob);
-    a.download = "lexivault-sample.csv";
+    a.download = "torisfl-sample.csv";
     a.click();
     URL.revokeObjectURL(a.href);
   });
@@ -3885,8 +4127,10 @@ async function bootstrap() {
       }
     }
   });
+  // Background health check so mobile/new devices auto-receive saved Google Client ID from server
+  fetchServerHealth().catch(() => {});
   const cfg = loadSyncConfig();
-  if (cfg.token || cfg.githubToken) {
+  if (cfg.token || cfg.githubToken || cfg.googleAccessToken) {
     syncNow().then(() => {
       applyTheme(getSettings().theme || "tid");
       setAudioVolume(typeof getSettings().audioVolume === "number" ? getSettings().audioVolume : 0.9);
