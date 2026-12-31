@@ -81,6 +81,7 @@ import {
   normalizeHeroCatMode,
   resolveSessionHeroCat,
 } from "./hero_cat.js";
+import { mountToriBrandAnimation, runIntroSplash } from "./tori_brand.js";
 import {
   animateCardFollowThrough,
   animateDialogClose,
@@ -3973,6 +3974,11 @@ async function bootstrap() {
   setAudioVolume(initVol);
   if (initVol > 0) lastNonZeroVolume = initVol;
   initAmbient3DScene();
+  runIntroSplash();
+  const footerBrandHost = document.getElementById("toriFooterBrand");
+  if (footerBrandHost) {
+    mountToriBrandAnimation(footerBrandHost, { variant: "footer", loop: true, autoPlay: true });
+  }
   renderDashboard();
   bindInteractiveMascots(document.getElementById("viewImport"));
   bindInteractiveMascots(document.getElementById("viewArcade"));

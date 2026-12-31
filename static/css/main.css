@@ -290,7 +290,7 @@ button {
   font-size: 12.5px;
   font-weight: 700;
   color: var(--ink);
-  max-width: 220px;
+  max-width: 268px;
   white-space: nowrap;
   overflow: hidden;
   text-overflow: ellipsis;
@@ -4466,4 +4466,233 @@ tr:last-child td { border-bottom: 0; }
   .card-stack-layer {
     display: none;
   }
+}
+
+/* ==================== TORI•EDUCATION INTRO SPLASH & ANIMATED FOOTER ==================== */
+html.is-intro-locked,
+body.is-intro-locked {
+  overflow: hidden;
+}
+
+.tori-intro-splash {
+  position: fixed;
+  inset: 0;
+  z-index: 220;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  padding: 24px 32px;
+  background: #07080c;
+  color: #ffffff;
+  overflow: hidden;
+  will-change: transform, opacity;
+  transition: transform 620ms cubic-bezier(0.76, 0, 0.24, 1), opacity 480ms ease;
+}
+
+.tori-intro-splash::after {
+  content: "";
+  position: absolute;
+  left: 0;
+  right: 0;
+  bottom: 0;
+  height: 4px;
+  background: linear-gradient(90deg, #f5a623 0%, #ffe787 50%, #f5a623 100%);
+  opacity: 0;
+  transition: opacity 220ms ease;
+}
+
+.tori-intro-splash.is-revealing {
+  transform: translate3d(0, -102%, 0);
+  pointer-events: none;
+}
+
+.tori-intro-splash.is-revealing::after {
+  opacity: 1;
+}
+
+.tori-intro-stage {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: 100%;
+  transition: transform 420ms cubic-bezier(0.16, 1, 0.3, 1), opacity 300ms ease;
+}
+
+.tori-intro-splash.is-revealing .tori-intro-stage {
+  transform: translate3d(0, -24px, 0) scale(1.04);
+  opacity: 0;
+}
+
+.tori-intro-skip {
+  position: absolute;
+  right: 22px;
+  bottom: 20px;
+  padding: 6px 14px;
+  border-radius: 999px;
+  border: 1.5px solid rgba(255, 255, 255, 0.22);
+  background: rgba(255, 255, 255, 0.06);
+  color: rgba(255, 255, 255, 0.65);
+  font-family: var(--font-sans);
+  font-size: 12.5px;
+  font-weight: 600;
+  transition: color 140ms ease, border-color 140ms ease, background-color 140ms ease;
+}
+
+.tori-intro-skip:hover {
+  color: #ffffff;
+  border-color: #ffe787;
+  background: rgba(255, 231, 135, 0.12);
+}
+
+/* Smooth website reveal bloom right as the black intro curtain lifts */
+@keyframes appRevealBloom {
+  from {
+    opacity: 0.25;
+    transform: translate3d(0, 22px, 0) scale(0.975);
+  }
+  to {
+    opacity: 1;
+    transform: translate3d(0, 0, 0) scale(1);
+  }
+}
+
+body.is-app-revealing .app-header,
+body.is-app-revealing .app-main {
+  animation: appRevealBloom 620ms cubic-bezier(0.16, 1, 0.3, 1) both;
+}
+
+body.is-app-revealing .app-main {
+  animation-delay: 55ms;
+}
+
+/* Shared "Tori.education" Typographic + Full-Body Golden Cat Lockup */
+.tori-brand-lockup {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  user-select: none;
+  padding-top: 1.32em;
+  padding-bottom: 0.16em;
+  line-height: 1;
+}
+
+.tori-brand-lockup.is-intro {
+  font-size: clamp(44px, 10vw, 134px);
+  color: #ffffff;
+}
+
+.tori-brand-lockup.is-footer {
+  font-size: clamp(32px, 5vw, 56px);
+  color: var(--ink);
+}
+
+.tori-brand-inner {
+  position: relative;
+  display: inline-flex;
+  align-items: baseline;
+  white-space: nowrap;
+  will-change: transform;
+}
+
+.tori-baseline-probe {
+  display: inline-block;
+  width: 0;
+  height: 0;
+  vertical-align: baseline;
+}
+
+/* "Tori" is bold (800) and slightly larger than "education", sitting in FRONT of the walking cat */
+.tori-word-tori {
+  position: relative;
+  z-index: 3;
+  display: inline-flex;
+  align-items: baseline;
+  font-family: var(--font-display);
+  font-size: 1.12em;
+  font-weight: 800;
+  letter-spacing: -0.035em;
+  line-height: 1;
+}
+
+.tori-letter-t {
+  position: relative;
+  z-index: 2;
+  display: inline-block;
+  transform-origin: center bottom;
+  will-change: transform, opacity;
+}
+
+.tori-ori-mask {
+  display: inline-flex;
+  align-items: baseline;
+  overflow: hidden;
+  padding-right: 0.03em;
+}
+
+.tori-ori-track {
+  display: inline-flex;
+  align-items: baseline;
+  will-change: transform;
+}
+
+.tori-ori-char {
+  display: inline-block;
+}
+
+.tori-cat-slot {
+  display: inline-block;
+  width: 0.34em;
+  height: 0.1em;
+  flex-shrink: 0;
+}
+
+/* "education" is medium weight (500) and slightly smaller than bold "Tori" */
+.tori-word-edu {
+  position: relative;
+  z-index: 3;
+  display: inline-flex;
+  align-items: baseline;
+  font-family: var(--font-display);
+  font-size: 0.88em;
+  font-weight: 500;
+  letter-spacing: -0.02em;
+  line-height: 1;
+}
+
+.tori-edu-char {
+  display: inline-block;
+  transform-origin: center bottom;
+  will-change: transform, opacity;
+  opacity: 0;
+}
+
+.tori-cat-actor {
+  position: absolute;
+  left: 0;
+  top: 0;
+  pointer-events: none;
+  transform-origin: 50% 90.6%;
+  will-change: transform, opacity;
+}
+
+.tori-cat-svg {
+  display: block;
+  width: 100%;
+  height: 100%;
+  overflow: visible;
+}
+
+/* Persistent Footer Card at the bottom of EVERY view */
+.tori-site-footer {
+  margin-top: 44px;
+  padding: 12px 24px 26px;
+  border-radius: var(--radius-xl);
+  background: var(--card);
+  border: 3px solid var(--ink-border);
+  box-shadow: 6px 6px 0 var(--shadow-hard);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  overflow: hidden;
 }

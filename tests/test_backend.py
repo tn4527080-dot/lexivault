@@ -373,6 +373,7 @@ class LexiVaultBackendTests(unittest.TestCase):
             "static/img/mascots/mascot-stats.webp",
             "static/img/mascots/mascot-arcade.webp",
             "static/js/hero_cat.js",
+            "static/js/tori_brand.js",
             "static/cursor/tid-arrow.svg",
             "static/cursor/tid-hand.svg",
             "static/cursor/tid-text.svg",

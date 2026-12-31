@@ -35,6 +35,7 @@ import { recoverExpiredServerSession, runWithRetry } from "./sync.js";
 import { getAudioVolume, setAudioVolume } from "./audio.js";
 import { getCanvasFrameStats, triggerBurst } from "./scene3d.js";
 import { HERO_CAT_VARIANTS, mountHeroCatStage, resolveSessionHeroCat } from "./hero_cat.js";
+import { mountToriBrandAnimation } from "./tori_brand.js";
 import { solveSpringLinear } from "./motion.js";
 import { isGameSfxEnabled, playCuteMeowSfx, playSplashPlopSfx, playTileClickSfx, setGameSfxEnabled } from "./game_sfx.js";
 import { ArcadeController } from "./games.js";
@@ -264,6 +265,30 @@ export async function runLexiVaultSelfTests() {
     assert(HERO_CAT_VARIANTS.some((v) => v.id === r1.id), "Invalid random cat r1");
     assert(r2.id !== r1.id, `forceReroll must pick a different variant from ${r1.id}`);
     assert(resolveSessionHeroCat("nap").id === "nap", "Explicit cat mode must resolve directly");
+  });
+
+  run("Tori.education full-body golden cat animation mounts, walks, leaps, morphs, and destroys cleanly", () => {
+    const host = document.createElement("div");
+    document.body.appendChild(host);
+    try {
+      const ctrl = mountToriBrandAnimation(host, { variant: "intro", loop: false, autoPlay: false });
+      assert(host.querySelector(".tori-letter-t")?.textContent === "T", "Missing capital T");
+      assert(host.querySelector(".tori-ori-track")?.textContent === "ori", "Missing ori track");
+      assert(host.querySelectorAll(".tori-edu-char").length === 9, "Expected 9 letters in education");
+      assert(host.querySelector(".cat-full-body") !== null && host.querySelector(".cat-golden-dot") !== null, "Missing full-body cat & golden dot SVG");
+      ctrl.setTime(0.15);
+      ctrl.setTime(0.6);
+      ctrl.setTime(1.5); // walking behind Tori
+      assert(host.querySelector(".tori-cat-actor").style.zIndex === "1", "Walking cat must stay behind Tori (zIndex 1)");
+      ctrl.setTime(3.0); // perched on top of Tori
+      assert(host.querySelector(".tori-cat-actor").style.zIndex === "5", "Perched/leaping cat must stay in front (zIndex 5)");
+      ctrl.setTime(4.55);
+      const eduChars = [...host.querySelectorAll(".tori-edu-char")];
+      assert(eduChars.every((el) => el.style.opacity === "1"), "All education letters must be visible at t=4.55s");
+      ctrl.destroy();
+    } finally {
+      host.remove();
+    }
   });
 
   try {

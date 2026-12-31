@@ -1,5 +1,5 @@
 <!DOCTYPE html>
-<html lang="vi" data-theme="tid" data-pixel-cursor="true">
+<html lang="vi" data-theme="tid" data-pixel-cursor="true" class="is-intro-locked">
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
@@ -11,11 +11,28 @@
   <link rel="manifest" href="./manifest.webmanifest" />
   <link rel="preconnect" href="https://fonts.googleapis.com" />
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
-  <link href="https://fonts.googleapis.com/css2?family=Be+Vietnam+Pro:wght@400;500;600;700;800&family=JetBrains+Mono:wght@500;700;800&family=Plus+Jakarta+Sans:wght@700;800&family=Quicksand:wght@600;700&display=swap" rel="stylesheet" />
+  <link href="https://fonts.googleapis.com/css2?family=Be+Vietnam+Pro:wght@400;500;600;700;800&family=JetBrains+Mono:wght@500;700;800&family=Plus+Jakarta+Sans:wght@500;600;700;800&family=Quicksand:wght@600;700&display=swap" rel="stylesheet" />
   <link rel="stylesheet" href="./css/themes.css" />
   <link rel="stylesheet" href="./css/main.css" />
 </head>
-<body>
+<body class="is-intro-locked">
+  <!-- FULL-SCREEN BLACK INTRO SPLASH ("tori•education" + golden cat) -->
+  <div id="toriIntroSplash" class="tori-intro-splash" role="presentation" aria-label="Tori Education">
+    <div id="toriIntroStage" class="tori-intro-stage"></div>
+    <button type="button" id="toriIntroSkip" class="tori-intro-skip" aria-label="Bỏ qua màn hình mở đầu">Bỏ qua</button>
+  </div>
+  <script>
+    (function () {
+      var q = window.location.search || "";
+      if (q.indexOf("selftest=1") !== -1 || q.indexOf("bench=1") !== -1) {
+        var el = document.getElementById("toriIntroSplash");
+        if (el) el.hidden = true;
+        document.documentElement.classList.remove("is-intro-locked");
+        document.body.classList.remove("is-intro-locked");
+      }
+    })();
+  </script>
+
   <canvas id="ambient3dCanvas" class="ambient-3d-canvas" aria-hidden="true"></canvas>
 
   <header class="app-header">
@@ -390,6 +407,11 @@
 
       <div id="arcadeStage" hidden></div>
     </section>
+
+    <!-- PERSISTENT ANIMATED BRAND FOOTER ON EVERY PAGE -->
+    <footer class="tori-site-footer" id="toriSiteFooter" aria-label="Tori Education">
+      <div id="toriFooterBrand"></div>
+    </footer>
   </main>
 
   <!-- FLOATING TID-STYLE BUTTER YELLOW PIXEL GUIDE FAB -->

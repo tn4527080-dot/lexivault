@@ -744,7 +744,7 @@ export async function syncNow(options = {}) {
       pendingSync = false;
       const latestCfg = loadSyncConfig();
       if (latestCfg.authProvider === "google") {
-        emitStatus("local", `${latestCfg.googleName || "Google"} • Bấm đồng bộ`);
+        emitStatus("local", `${latestCfg.googleName || "Google"} • Đồng bộ`);
         return { ok: false, error: "Cần làm mới phiên Google — bấm Đồng bộ ngay.", authError: true };
       }
     }

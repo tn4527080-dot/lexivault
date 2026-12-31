@@ -1,4 +1,4 @@
-const CACHE_NAME = "lexivault-shell-v19";
+const CACHE_NAME = "lexivault-shell-v22";
 const SHELL_ASSETS = [
   "./",
   "./index.html",
@@ -8,6 +8,7 @@ const SHELL_ASSETS = [
   "./js/app.js",
   "./js/scene3d.js",
   "./js/hero_cat.js",
+  "./js/tori_brand.js",
   "./js/fsrs.js",
   "./js/fsrs_optimizer.js",
   "./js/storage.js",
