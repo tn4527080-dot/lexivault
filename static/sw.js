@@ -1,4 +1,4 @@
-const CACHE_NAME = "lexivault-shell-v22";
+const CACHE_NAME = "lexivault-shell-v26";
 const SHELL_ASSETS = [
   "./",
   "./index.html",

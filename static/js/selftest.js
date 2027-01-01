@@ -267,7 +267,7 @@ export async function runLexiVaultSelfTests() {
     assert(resolveSessionHeroCat("nap").id === "nap", "Explicit cat mode must resolve directly");
   });
 
-  run("Tori.education full-body golden cat animation mounts, walks, leaps, morphs, and destroys cleanly", () => {
+  run("Tori.education Golden British Longhair cat walks slowly with upright waving tail, lands once with elastic rebound, and morphs into golden dot", () => {
     const host = document.createElement("div");
     document.body.appendChild(host);
     try {
@@ -275,16 +275,34 @@ export async function runLexiVaultSelfTests() {
       assert(host.querySelector(".tori-letter-t")?.textContent === "T", "Missing capital T");
       assert(host.querySelector(".tori-ori-track")?.textContent === "ori", "Missing ori track");
       assert(host.querySelectorAll(".tori-edu-char").length === 9, "Expected 9 letters in education");
-      assert(host.querySelector(".cat-full-body") !== null && host.querySelector(".cat-golden-dot") !== null, "Missing full-body cat & golden dot SVG");
-      ctrl.setTime(0.15);
-      ctrl.setTime(0.6);
-      ctrl.setTime(1.5); // walking behind Tori
-      assert(host.querySelector(".tori-cat-actor").style.zIndex === "1", "Walking cat must stay behind Tori (zIndex 1)");
-      ctrl.setTime(3.0); // perched on top of Tori
-      assert(host.querySelector(".tori-cat-actor").style.zIndex === "5", "Perched/leaping cat must stay in front (zIndex 5)");
-      ctrl.setTime(4.55);
+      const canvas = host.querySelector(".tori-cat-canvas");
+      assert(canvas !== null && canvas.width > 0 && canvas.height > 0, "Missing high-DPI lifelike cat canvas");
+
+      ctrl.setTime(0.2);
+      ctrl.setTime(0.65);
+
+      ctrl.setTime(2.8); // slow leisurely walk behind Tori with upright waving squirrel-plume tail
+      const walkState = ctrl.getDebugState();
+      assert(walkState.zIndex === 1 && canvas.style.zIndex === "1", "Walking cat must stay behind Tori (zIndex 1)");
+      assert(walkState.tailUpright === true, "Walking British Longhair must carry plume tail upright");
+
+      ctrl.setTime(6.2); // landing impact on top of Tori (o-r) -> elastic squash
+      const impactState = ctrl.getDebugState();
+      assert(impactState.zIndex === 5 && canvas.style.zIndex === "5", "Jumping/perched cat must stay in front (zIndex 5)");
+      const minScaleY = Math.min(impactState.letterScales.o, impactState.letterScales.r);
+      assert(minScaleY < 0.94, `Expected visible elastic letter compression on o/r, got ${JSON.stringify(impactState.letterScales)}`);
+
+      ctrl.setTime(6.32); // just landed on perch spot
+      const perchStart = ctrl.getDebugState();
+      ctrl.setTime(6.74); // coiled at exact same perch spot right before jumping down
+      const perchEnd = ctrl.getDebugState();
+      assert(Math.abs(perchEnd.catX - perchStart.catX) < 1.0, `Cat must stay at single perch spot without walking on Tori (${perchStart.catX} vs ${perchEnd.catX})`);
+
+      ctrl.setTime(8.62); // finished morph + education reveal
+      const endState = ctrl.getDebugState();
+      assert(endState.morphToDot >= 0.99, `Expected morphToDot=1 at end, got ${endState.morphToDot}`);
       const eduChars = [...host.querySelectorAll(".tori-edu-char")];
-      assert(eduChars.every((el) => el.style.opacity === "1"), "All education letters must be visible at t=4.55s");
+      assert(eduChars.every((el) => el.style.opacity === "1"), "All 9 education letters must be visible at t=8.62s");
       ctrl.destroy();
     } finally {
       host.remove();
