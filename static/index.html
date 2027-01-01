@@ -5,10 +5,11 @@
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
   <title>Torisfl — Học từ vựng Tiếng Anh</title>
   <meta name="theme-color" content="#6a8042" />
-  <link rel="icon" href="./favicon.ico" sizes="any" />
-  <link rel="icon" type="image/svg+xml" href="./icon.svg" />
-  <link rel="apple-touch-icon" href="./apple-touch-icon.png" />
-  <link rel="manifest" href="./manifest.webmanifest" />
+  <link rel="icon" href="./torisfl-favicon.ico" sizes="any" />
+  <link rel="icon" type="image/svg+xml" href="./torisfl-icon.svg" />
+  <link rel="icon" type="image/png" sizes="192x192" href="./torisfl-icon-192.png" />
+  <link rel="apple-touch-icon" href="./torisfl-apple-touch-icon.png" />
+  <link rel="manifest" href="./manifest.webmanifest?v=torisfl2" />
   <link rel="preconnect" href="https://fonts.googleapis.com" />
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
   <link href="https://fonts.googleapis.com/css2?family=Be+Vietnam+Pro:wght@400;500;600;700;800&family=JetBrains+Mono:wght@500;700;800&family=Plus+Jakarta+Sans:wght@500;600;700;800&family=Quicksand:wght@600;700&family=Space+Grotesk:wght@500;600;700&family=Syne:wght@700;800&display=swap" rel="stylesheet" />
@@ -66,6 +67,11 @@
     </nav>
 
     <div class="header-actions">
+      <button type="button" class="bgm-pill" id="bgmQuickBtn" data-playing="false" title="Bật/tắt nhạc nền (chuột phải để chọn bài)" aria-label="Bật hoặc tắt nhạc nền">
+        <span class="bgm-eq" aria-hidden="true"><i></i><i></i><i></i></span>
+        <span id="bgmQuickLabel">Nhạc</span>
+      </button>
+
       <button type="button" class="sync-pill" id="openSyncBtn" data-state="local" title="Đồng bộ &amp; sao lưu">
         <span class="sync-dot"></span>
         <span id="syncStatusText">Cục bộ</span>

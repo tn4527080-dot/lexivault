@@ -1,4 +1,4 @@
-const CACHE_NAME = "lexivault-shell-v26";
+const CACHE_NAME = "lexivault-shell-v28";
 const SHELL_ASSETS = [
   "./",
   "./index.html",
@@ -16,6 +16,7 @@ const SHELL_ASSETS = [
   "./js/sync.js",
   "./js/keybindings.js",
   "./js/audio.js",
+  "./js/bgm.js",
   "./js/game_sfx.js",
   "./js/games.js",
   "./js/icons.js",
@@ -43,6 +44,11 @@ const SHELL_ASSETS = [
   "./cursor/tid-arrow.svg",
   "./cursor/tid-hand.svg",
   "./cursor/tid-text.svg",
+  "./torisfl-icon.svg",
+  "./torisfl-icon-192.png",
+  "./torisfl-icon-512.png",
+  "./torisfl-apple-touch-icon.png",
+  "./torisfl-favicon.ico",
   "./icon.svg",
   "./icon-192.png",
   "./icon-512.png",

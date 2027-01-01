@@ -1,6 +1,8 @@
 /**
- * Zero-lag Oxford/Dictionary MP3 preloader with automatic proxy & Web Speech fallback.
+ * Zero-lag Oxford/Dictionary MP3 preloader with automatic proxy, BGM auto-ducking & Web Speech fallback.
  */
+
+import { duckBgm } from "./bgm.js";
 
 const audioCache = new Map();
 let activeAudio = null;
@@ -147,6 +149,8 @@ export async function playWordAudio(card, accent = "us", rate = 1.0, volume = nu
     }
     return "muted";
   }
+
+  duckBgm(1600);
 
   const urls = getCandidateUrls(card, accent);
   for (const url of urls) {

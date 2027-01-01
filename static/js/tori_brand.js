@@ -15,6 +15,8 @@
  *   golden sheen sweep, intro curtain reveal, and looping footer preserved 100% intact.
  */
 
+import { playCatMeowSfx } from "./game_sfx.js";
+
 const EDU_LETTERS = ["e", "d", "u", "c", "a", "t", "i", "o", "n"];
 
 // Exact 22-color pixel-art palette sampled from mascot-cat-butterfly.webp
@@ -981,27 +983,27 @@ export function mountToriBrandAnimation(containerEl, options = {}) {
     };
   };
 
-  // ==================== TIMELINE CHECKPOINTS (identical slow 4.20s walk & all effects!) ====================
+  // ==================== TIMELINE CHECKPOINTS (balanced 2.80s walk, 100% identical visuals & effects!) ====================
   const T_T_END = 0.34;
   const T_ORI_START = 0.32;
   const T_ORI_END = 0.96;
   const T_WALK_START = 0.96;
-  const T_WALK_END = 5.16;        // Slow, leisurely 4.20s stroll wagging striped cream-tipped tail!
-  const T_TURN_END = 5.38;        // Smooth foreshortened turn to face right
-  const T_CROUCH_END = 5.66;      // Cute pounce crouch aiming up at "o"-"r"
-  const T_LAUNCH_END = 5.78;      // Hind-leg push-off
-  const T_LAND_FRONT = 6.14;      // Forepaws touch down on "r" -> elastic impact #1
-  const T_LAND_BACK = 6.20;       // Hindpaws touch down on "o" (~60ms later)
-  const T_JUMP_UP_END = 6.32;     // Soft landing absorption complete
-  const T_COIL_DOWN_START = 6.54; // Poised balance & downward gaze -> coil at EXACT SAME perchX
-  const T_PERCH_END = 6.78;       // Leap down launch from EXACT SAME perchX -> elastic recoil #2
-  const T_JUMP_DOWN_END = 7.30;   // Graceful dive & curl morph into golden dot "."
-  const T_EDU_START = 7.26;       // Shockwave domino-wave reveal of "education"
-  const T_SHEEN_START = 7.98;     // Unified diagonal warm-gold specular light sweep
-  const T_SHEEN_END = 8.56;
-  const PLAY_DURATION = 8.68;
-  const FOOTER_HOLD_END = 11.10;
-  const FOOTER_RESET_END = 11.80;
+  const T_WALK_END = 3.76;        // Balanced 2.80s stroll wagging striped cream-tipped tail (1.5x brisker!)
+  const T_TURN_END = 3.98;        // Smooth foreshortened turn to face right
+  const T_CROUCH_END = 4.26;      // Cute pounce crouch aiming up at "o"-"r"
+  const T_LAUNCH_END = 4.38;      // Hind-leg push-off
+  const T_LAND_FRONT = 4.74;      // Forepaws touch down on "r" -> elastic impact #1
+  const T_LAND_BACK = 4.80;       // Hindpaws touch down on "o" (~60ms later)
+  const T_JUMP_UP_END = 4.92;     // Soft landing absorption complete
+  const T_COIL_DOWN_START = 5.14; // Poised balance & downward gaze -> coil at EXACT SAME perchX
+  const T_PERCH_END = 5.38;       // Leap down launch from EXACT SAME perchX -> elastic recoil #2
+  const T_JUMP_DOWN_END = 5.90;   // Graceful dive & curl morph into golden dot "."
+  const T_EDU_START = 5.86;       // Shockwave domino-wave reveal of "education"
+  const T_SHEEN_START = 6.58;     // Unified diagonal warm-gold specular light sweep
+  const T_SHEEN_END = 7.16;
+  const PLAY_DURATION = 7.28;
+  const FOOTER_HOLD_END = 9.70;
+  const FOOTER_RESET_END = 10.40;
 
   const computeToriLetterElastic = (t, idx) => {
     const landDelays = [0.09, 0.055, 0.0, 0.025];
@@ -1284,7 +1286,7 @@ export function mountToriBrandAnimation(containerEl, options = {}) {
       // Striped cream-tipped tail raised & wagging playfully back and forth (vẫy đuôi qua lại)!
       tailOpts = {
         uprightAmount: 1.0,
-        tailWavePhase: (t - T_WALK_START) * 5.2,
+        tailWavePhase: (t - T_WALK_START) * 5.6,
         waveAmp: 1.38,
         crouchAngle: -Math.PI * 0.86,
         tailCurl: 0.06,
@@ -1739,13 +1741,14 @@ export function mountToriBrandAnimation(containerEl, options = {}) {
 
   const onFooterClick = () => {
     if (variant !== "footer") return;
+    playCatMeowSfx();
     elapsed = 0;
     measure();
     startLoop();
   };
   if (variant === "footer") {
     lockup.style.cursor = "pointer";
-    lockup.title = "Phát lại hiệu ứng Tori.education";
+    lockup.title = "Bấm để nghe mèo kêu & phát lại Tori.education";
     lockup.addEventListener("click", onFooterClick);
   }
 

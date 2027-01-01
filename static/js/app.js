@@ -93,7 +93,34 @@ import {
   runPageTransition,
   runThemeIrisTransition,
 } from "./motion.js";
-import { playTileClickSfx } from "./game_sfx.js";
+import {
+  isUiSfxEnabled,
+  playCatMeowSfx,
+  playMascotIconSfx,
+  playTileClickSfx,
+  playUiButtonSfx,
+  playUiCardFlipSfx,
+  playUiModalSfx,
+  playUiRatingSfx,
+  playUiTabSfx,
+  playUiToggleSfx,
+  setUiSfxEnabled,
+} from "./game_sfx.js";
+import {
+  BGM_TRACKS,
+  getBgmState,
+  initBgmFromSettings,
+  onBgmStateChange,
+  parseYoutubeVideoId,
+  selectBgmTrack,
+  setBgmRainOverlay,
+  setBgmVolume,
+  setBgmYoutubeUrl,
+  setCustomBgmFile,
+  startBgm,
+  stopBgm,
+  toggleBgm,
+} from "./bgm.js";
 import {
   enrichWordsBatched,
   guessColumnMapping,
@@ -380,9 +407,11 @@ function bindInteractiveMascots(rootEl) {
       const visual = btn.querySelector(".mascot-circle, .hero-cat-canvas, .mascot-sun-img") || btn;
       if (kind === "cat") {
         activeHeroCatCtrl?.boostPlay();
+        playCatMeowSfx();
+      } else {
+        playMascotIconSfx(kind);
       }
       animateMascotHop(visual);
-      playTileClickSfx(true);
       burstFromElement(visual, "mascot", true);
 
       const quotes =
@@ -2131,6 +2160,7 @@ function toggleFlip() {
   void cardEl.offsetWidth;
   cardEl.classList.add("is-flipping");
   setTimeout(() => cardEl.classList.remove("is-flipping"), 640);
+  playUiCardFlipSfx(studySession.flipped);
   burstFromElement(cardEl, "flip", studySession.flipped);
   studyCoachMsg = studySession.flipped
     ? "Nhớ chính xác chứ? Chọn mức độ nhớ bên dưới nhé!"
@@ -2221,6 +2251,7 @@ function rateCurrentCard(rating) {
     [RATING.EASY]: "Xuất sắc! Từ này sẽ được giãn lịch ôn xa hơn.",
   };
   studyCoachMsg = coachByRating[rating] || studyCoachMsg;
+  playUiRatingSfx(rating);
   burstFromElement(
     document.getElementById("activeCardWrapper"),
     burstPreset,
@@ -2507,17 +2538,17 @@ async function runImport() {
   let enrichMap = {};
   if (enrich) {
     progWrap.hidden = false;
-    progText.textContent = `Đang tra phát âm, định nghĩa & hình ảnh: 0/${items.length}...`;
+    progText.textContent = `Đang tra phát âm, định nghĩa & ảnh (Anh + Việt): 0/${items.length}...`;
     progBar.style.width = "5%";
     progPct.textContent = "5%";
     try {
       enrichMap = await enrichWordsBatched(
-        items.map((x) => x.word),
+        items.map((x) => ({ word: x.word, meaning: x.meaning, pos: x.pos })),
         (done, total) => {
           const pct = Math.round((done / total) * 100);
           progBar.style.width = `${pct}%`;
           progPct.textContent = `${pct}%`;
-          progText.textContent = `Đang tra phát âm, định nghĩa & hình ảnh: ${done}/${total}...`;
+          progText.textContent = `Đang tra phát âm, định nghĩa & ảnh (Anh + Việt): ${done}/${total}...`;
         }
       );
     } catch {
@@ -2526,7 +2557,8 @@ async function runImport() {
   }
 
   const enrichedItems = items.map((item) => {
-    const meta = enrichMap[item.word] || enrichMap[item.word.toLowerCase()] || {};
+    const pairKey = `${item.word.toLowerCase()}||${item.meaning.toLowerCase()}`;
+    const meta = enrichMap[pairKey] || enrichMap[item.word] || enrichMap[item.word.toLowerCase()] || {};
     const fetchedEx = Array.isArray(meta.examples) ? meta.examples : [];
     return {
       ...item,
@@ -2601,6 +2633,9 @@ function openModal(html, opts = {}) {
   card.classList.toggle("is-settings", Boolean(opts.wide));
   card.innerHTML = html;
   backdrop.hidden = false;
+  if (wasHidden) {
+    playUiModalSfx(true);
+  }
   requestAnimationFrame(() => {
     if (wasHidden) {
       animateDialogOpen(backdrop, card);
@@ -2613,6 +2648,7 @@ function closeModal() {
   const card = document.getElementById("modalCard");
   if (!backdrop || backdrop.hidden) return;
   captureBindingAction = null;
+  playUiModalSfx(false);
   const sid = ++modalSessionId;
   animateDialogClose(backdrop, card).then(() => {
     if (sid !== modalSessionId) return;
@@ -2728,13 +2764,19 @@ function openImagePickerModal(cardId, onSaved = null) {
       </div>
     </div>
 
-    <form id="imagePickerSearchForm" class="row-inline" style="margin:14px 0">
-      <input id="imagePickerQuery" class="input" style="flex:1" value="${escapeHtml(card.word)}" placeholder="Gõ từ khóa tiếng Anh để tìm ảnh chuẩn hơn (vd: red lantern)..." />
+    <form id="imagePickerSearchForm" class="row-inline" style="margin:14px 0 8px">
+      <input id="imagePickerQuery" class="input" style="flex:1" value="${escapeHtml(card.word)}" placeholder="Gõ từ khóa tiếng Anh hoặc tiếng Việt (vd: bờ sông, red lantern)..." />
       <button type="submit" class="btn btn-primary">${icon("image", 15)} Tìm ảnh</button>
     </form>
 
+    <div class="img-quick-chips" style="margin-bottom:12px">
+      <button type="button" class="btn btn-sm" id="imgModeBilingualBtn">${icon("sparkles", 13)} Tự động (Anh + Việt)</button>
+      ${card.meaning ? `<button type="button" class="btn btn-sm" id="imgModeViBtn">Nghĩa Việt</button>` : ""}
+      <button type="button" class="btn btn-sm" id="imgModeEnBtn">Chỉ từ Anh</button>
+    </div>
+
     <div id="imagePickerGrid" class="img-picker-grid">
-      <div class="img-picker-empty">Đang tìm ảnh gợi ý...</div>
+      <div class="img-picker-empty">Đang tìm ảnh song ngữ (Anh + Việt)...</div>
     </div>
 
     <form id="imagePickerCustomForm" class="row-inline" style="margin-top:16px;padding-top:14px;border-top:1px solid var(--border)">
@@ -2759,15 +2801,23 @@ function openImagePickerModal(cardId, onSaved = null) {
     finishWithCard(updated);
   });
 
-  const runSearch = async (queryText) => {
+  const runSearch = async (queryText, mode = "bilingual") => {
     const grid = document.getElementById("imagePickerGrid");
     if (!grid) return;
-    grid.innerHTML = `<div class="img-picker-empty">Đang tìm ảnh cho "${escapeHtml(queryText)}"...</div>`;
-    const isDefaultQuery = queryText.trim().toLowerCase() === card.word.trim().toLowerCase();
-    const images = await searchWordImages(card.word, card.pos || "", isDefaultQuery ? "" : queryText, 6);
+    grid.innerHTML = `<div class="img-picker-empty">Đang tìm ảnh phong phú cho "${escapeHtml(queryText || card.word)}"...</div>`;
+    let images = [];
+    if (mode === "bilingual") {
+      images = await searchWordImages(card.word, card.pos || "", "", 8, card.meaning || "", card.definitionEn || "");
+    } else if (mode === "vi") {
+      images = await searchWordImages(card.word, card.pos || "", card.meaning || queryText, 8, card.meaning || "");
+    } else if (mode === "en") {
+      images = await searchWordImages(card.word, card.pos || "", card.word, 8, "", card.definitionEn || "");
+    } else {
+      images = await searchWordImages(card.word, card.pos || "", queryText, 8, card.meaning || "", card.definitionEn || "");
+    }
     if (!document.getElementById("imagePickerGrid")) return;
     if (!images.length) {
-      grid.innerHTML = `<div class="img-picker-empty">Không tìm thấy ảnh phù hợp. Hãy thử gõ từ khóa mô tả cụ thể hơn (ví dụ: <code>${escapeHtml(card.word)} photo</code>).</div>`;
+      grid.innerHTML = `<div class="img-picker-empty">Không tìm thấy ảnh phù hợp. Hãy thử gõ từ khóa tiếng Việt hoặc tiếng Anh cụ thể hơn.</div>`;
       return;
     }
     grid.innerHTML = images
@@ -2795,7 +2845,21 @@ function openImagePickerModal(cardId, onSaved = null) {
     e.preventDefault();
     const q = document.getElementById("imagePickerQuery").value.trim();
     if (!q) return;
-    runSearch(q);
+    const isDefaultWord = q.toLowerCase() === card.word.trim().toLowerCase();
+    runSearch(q, isDefaultWord ? "bilingual" : "custom");
+  });
+
+  document.getElementById("imgModeBilingualBtn")?.addEventListener("click", () => {
+    document.getElementById("imagePickerQuery").value = card.word;
+    runSearch(`${card.word} (${card.meaning})`, "bilingual");
+  });
+  document.getElementById("imgModeViBtn")?.addEventListener("click", () => {
+    document.getElementById("imagePickerQuery").value = card.meaning;
+    runSearch(card.meaning, "vi");
+  });
+  document.getElementById("imgModeEnBtn")?.addEventListener("click", () => {
+    document.getElementById("imagePickerQuery").value = card.word;
+    runSearch(card.word, "en");
   });
 
   document.getElementById("imagePickerCustomForm").addEventListener("submit", (e) => {
@@ -2810,7 +2874,7 @@ function openImagePickerModal(cardId, onSaved = null) {
     finishWithCard(updated);
   });
 
-  runSearch(card.word);
+  runSearch(`${card.word} • ${card.meaning}`, "bilingual");
 }
 
 function openManageDeckModal(deckId) {
@@ -2902,10 +2966,13 @@ function openManageDeckModal(deckId) {
     btn.disabled = true;
     btn.textContent = "Đang cập nhật...";
     try {
-      const map = await enrichWordsBatched(cards.map((c) => c.word));
+      const map = await enrichWordsBatched(
+        cards.map((c) => ({ word: c.word, meaning: c.meaning || "", pos: c.pos || "" }))
+      );
       let updatedCount = 0;
       for (const c of cards) {
-        const meta = map[c.word] || map[c.word.toLowerCase()];
+        const pairKey = `${c.word.toLowerCase()}||${(c.meaning || "").toLowerCase()}`;
+        const meta = map[pairKey] || map[c.word] || map[c.word.toLowerCase()];
         if (!meta) continue;
         saveCard({
           ...c,
@@ -2923,7 +2990,7 @@ function openManageDeckModal(deckId) {
         });
         updatedCount += 1;
       }
-      showToast(`Đã làm giàu từ điển cho ${updatedCount} từ trong bộ.`, "success");
+      showToast(`Đã cập nhật ảnh song ngữ & từ điển cho ${updatedCount} từ trong bộ.`, "success");
       openManageDeckModal(deckId);
     } catch {
       showToast("Không kết nối được nguồn từ điển.", "error");
@@ -2939,8 +3006,8 @@ function openManageDeckModal(deckId) {
     if (!word || !meaning) return;
     let meta = {};
     try {
-      const map = await enrichWordsBatched([word]);
-      meta = map[word] || {};
+      const map = await enrichWordsBatched([{ word, meaning, pos: "" }]);
+      meta = map[`${word.toLowerCase()}||${meaning.toLowerCase()}`] || map[word] || map[word.toLowerCase()] || {};
     } catch {
       // Proceed without enrichment.
     }
@@ -2969,8 +3036,9 @@ function openManageDeckModal(deckId) {
       const c = cards.find((x) => x.id === btn.dataset.refetch);
       if (!c) return;
       btn.textContent = "...";
-      const map = await enrichWordsBatched([c.word]);
-      const meta = map[c.word] || {};
+      const map = await enrichWordsBatched([{ word: c.word, meaning: c.meaning || "", pos: c.pos || "" }]);
+      const pairKey = `${c.word.toLowerCase()}||${(c.meaning || "").toLowerCase()}`;
+      const meta = map[pairKey] || map[c.word] || map[c.word.toLowerCase()] || {};
       saveCard({
         ...c,
         ...meta,
@@ -3003,7 +3071,7 @@ function openManageDeckModal(deckId) {
 
 function openSettingsModal(activeTab = "appearance", opts = {}) {
   if (opts.syncSubtab) settingsSyncSubtab = opts.syncSubtab;
-  const validTab = ["appearance", "shortcuts", "fsrs", "sync"].includes(activeTab)
+  const validTab = ["appearance", "music", "shortcuts", "fsrs", "sync"].includes(activeTab)
     ? activeTab
     : "appearance";
   const s = getSettings();
@@ -3024,6 +3092,9 @@ function openSettingsModal(activeTab = "appearance", opts = {}) {
     <div class="settings-tabs" role="tablist">
       <button type="button" class="tab-btn ${validTab === "appearance" ? "is-active" : ""}" data-set-tab="appearance">
         ${icon("palette", 13)} Giao diện
+      </button>
+      <button type="button" class="tab-btn ${validTab === "music" ? "is-active" : ""}" data-set-tab="music">
+        ${icon("music", 13)} Nhạc nền
       </button>
       <button type="button" class="tab-btn ${validTab === "shortcuts" ? "is-active" : ""}" data-set-tab="shortcuts">
         ${icon("keyboard", 13)} Âm &amp; Phím
@@ -3169,9 +3240,176 @@ function openSettingsModal(activeTab = "appearance", opts = {}) {
       updateSettings({ enablePixelBursts: checked });
       showToast(checked ? "Đã bật pháo hoa Pixel 8-bit." : "Đã tắt pháo hoa Pixel.", "info");
     });
+  } else if (validTab === "music") {
+    const bgm = getBgmState();
+    const bgmPct = Math.round((typeof bgm.volume === "number" ? bgm.volume : 0.32) * 100);
+    const ambientTracks = BGM_TRACKS.filter((t) => t.category === "ambient");
+    const vietTracks = BGM_TRACKS.filter((t) => t.category === "viet");
+
+    body.innerHTML = `
+      <div style="display:flex;flex-direction:column;gap:14px">
+        <div class="bgm-now-card">
+          <div class="bgm-now-top">
+            <div class="bgm-now-info">
+              <span class="bgm-now-badge">${escapeHtml(bgm.trackMeta.badge || "Nhạc nền")}</span>
+              <div>
+                <strong id="bgmNowTitle">${escapeHtml(bgm.trackMeta.title)}</strong>
+                <div class="bgm-now-sub">${escapeHtml(bgm.trackMeta.subtitle)}</div>
+              </div>
+            </div>
+            <button type="button" class="btn ${bgm.playing ? "btn-yellow" : "btn-primary"}" id="bgmTogglePlayBtn">
+              ${icon(bgm.playing ? "pause" : "play", 14)} ${bgm.playing ? "Tạm dừng" : "Phát nhạc"}
+            </button>
+          </div>
+
+          <div class="bgm-controls-row">
+            <div class="field" style="flex:1;min-width:190px">
+              <label for="bgmVolumeRange">Âm lượng nhạc nền: <strong id="bgmVolumeLabel">${bgmPct}%</strong></label>
+              <div class="settings-volume-row">
+                ${icon("music", 15)}
+                <input id="bgmVolumeRange" type="range" min="0" max="100" step="2" value="${bgmPct}" />
+              </div>
+            </div>
+
+            <label class="uiverse-switch-row" style="margin-top:16px">
+              <span class="uiverse-switch">
+                <input type="checkbox" id="bgmRainOverlayToggle" ${bgm.rainOverlay ? "checked" : ""} />
+                <span class="uiverse-slider"></span>
+              </span>
+              <span>${icon("rain", 14)} <strong>Tiếng mưa rơi nhẹ</strong></span>
+            </label>
+          </div>
+
+          <div style="font-size:12px;color:var(--muted)">
+            Nhạc nền tự động hạ nhỏ êm ái mỗi khi phát âm từ vựng Oxford để bạn nghe rõ tuyệt đối.
+          </div>
+        </div>
+
+        <div class="settings-section-card">
+          <div class="settings-section-head">
+            <strong>Nhạc Mưa &amp; Không Lời Nhẹ Nhàng (Ưu tiên)</strong>
+            <span class="count-chip">Không quảng cáo • Chạy ngoại tuyến</span>
+          </div>
+          <div class="bgm-track-grid">
+            ${ambientTracks
+              .map(
+                (t) => `
+              <button type="button" class="bgm-track-card ${bgm.trackId === t.id ? "is-active" : ""}" data-bgm-track="${t.id}">
+                <div class="bgm-track-head">
+                  <span class="bgm-track-title">${escapeHtml(t.title)}</span>
+                  <span class="bgm-track-tag">${escapeHtml(t.badge)}</span>
+                </div>
+                <span class="bgm-track-sub">${escapeHtml(t.subtitle)}</span>
+              </button>`
+              )
+              .join("")}
+          </div>
+        </div>
+
+        <div class="settings-section-card">
+          <div class="settings-section-head">
+            <strong>Nhạc Việt Nổi Tiếng Nhẹ Nhàng (Piano &amp; Acoustic)</strong>
+            <span class="count-chip">Hòa âm chậm • Êm dịu</span>
+          </div>
+          <div class="bgm-track-grid">
+            ${vietTracks
+              .map(
+                (t) => `
+              <button type="button" class="bgm-track-card ${bgm.trackId === t.id ? "is-active" : ""}" data-bgm-track="${t.id}">
+                <div class="bgm-track-head">
+                  <span class="bgm-track-title">${escapeHtml(t.title)}</span>
+                  <span class="bgm-track-tag is-viet">${escapeHtml(t.badge)}</span>
+                </div>
+                <span class="bgm-track-sub">${escapeHtml(t.subtitle)}</span>
+              </button>`
+              )
+              .join("")}
+          </div>
+        </div>
+
+        <div class="settings-section-card">
+          <div class="settings-section-head">
+            <strong>Nhạc Cá Nhân (YouTube hoặc File MP3 trên máy)</strong>
+          </div>
+          <div class="bgm-custom-box">
+            <div class="row-inline" style="gap:8px;width:100%">
+              <input id="bgmYoutubeInput" class="input" style="flex:1" value="${escapeHtml(bgm.youtubeUrl || "")}" placeholder="Dán link YouTube nhạc chill / nhạc Việt yêu thích..." />
+              <button type="button" class="btn btn-sm btn-primary" id="bgmYoutubePlayBtn">Phát YouTube</button>
+            </div>
+            <div class="row-inline" style="gap:10px;justify-content:space-between;width:100%;flex-wrap:wrap">
+              <div class="row-inline" style="gap:8px">
+                <button type="button" class="btn btn-sm" id="bgmPickFileBtn">${icon("upload", 13)} Chọn file .mp3 / .wav từ máy</button>
+                <input type="file" id="bgmLocalFileInput" accept="audio/*" hidden />
+                <span style="font-size:12px;color:var(--muted)">${bgm.customFileName ? `Đang nạp: ${escapeHtml(bgm.customFileName)}` : "Phát cục bộ, lặp lại mượt mà"}</span>
+              </div>
+            </div>
+          </div>
+        </div>
+      </div>
+    `;
+
+    body.querySelector("#bgmTogglePlayBtn")?.addEventListener("click", () => {
+      const playing = toggleBgm();
+      updateSettings({ bgmEnabled: playing });
+      openSettingsModal("music");
+    });
+
+    const bgmVolSlider = body.querySelector("#bgmVolumeRange");
+    const bgmVolLabel = body.querySelector("#bgmVolumeLabel");
+    bgmVolSlider?.addEventListener("input", () => {
+      const pct = Math.max(0, Math.min(100, Number(bgmVolSlider.value) || 0));
+      setBgmVolume(pct / 100);
+      if (bgmVolLabel) bgmVolLabel.textContent = `${pct}%`;
+    });
+    bgmVolSlider?.addEventListener("change", () => {
+      const vol = Math.max(0, Math.min(100, Number(bgmVolSlider.value) || 0)) / 100;
+      updateSettings({ bgmVolume: vol });
+    });
+
+    body.querySelector("#bgmRainOverlayToggle")?.addEventListener("change", (e) => {
+      const on = Boolean(e.target.checked);
+      setBgmRainOverlay(on);
+      updateSettings({ bgmRainOverlay: on });
+      showToast(on ? "Đã bật lớp tiếng mưa rơi dịu nhẹ." : "Đã tắt lớp tiếng mưa rơi.", "info");
+    });
+
+    body.querySelectorAll("[data-bgm-track]").forEach((btn) => {
+      btn.addEventListener("click", () => {
+        const trackId = btn.dataset.bgmTrack;
+        selectBgmTrack(trackId, true);
+        updateSettings({ bgmTrack: trackId, bgmEnabled: true });
+        openSettingsModal("music");
+      });
+    });
+
+    body.querySelector("#bgmYoutubePlayBtn")?.addEventListener("click", () => {
+      const rawUrl = body.querySelector("#bgmYoutubeInput")?.value.trim() || "";
+      const vid = parseYoutubeVideoId(rawUrl);
+      if (!vid) {
+        showToast("Link YouTube chưa hợp lệ. Hãy dán link dạng youtube.com/watch?v=... hoặc youtu.be/...", "error");
+        return;
+      }
+      setBgmYoutubeUrl(rawUrl);
+      selectBgmTrack("custom_youtube", true);
+      updateSettings({ bgmYoutubeUrl: rawUrl, bgmTrack: "custom_youtube", bgmEnabled: true });
+      openSettingsModal("music");
+      showToast("Đang phát nhạc nền YouTube ở góc màn hình!", "success");
+    });
+
+    const localInput = body.querySelector("#bgmLocalFileInput");
+    body.querySelector("#bgmPickFileBtn")?.addEventListener("click", () => localInput?.click());
+    localInput?.addEventListener("change", (e) => {
+      const file = e.target.files?.[0];
+      if (!file) return;
+      setCustomBgmFile(file);
+      updateSettings({ bgmEnabled: true });
+      openSettingsModal("music");
+      showToast(`Đang phát "${file.name}" làm nhạc nền!`, "success");
+    });
   } else if (validTab === "shortcuts") {
     const volPct = Math.round((typeof s.audioVolume === "number" ? s.audioVolume : 0.9) * 100);
     const autoOn = s.autoPlayAudio !== false;
+    const uiSfxOn = s.enableUiSfx !== false;
     body.innerHTML = `
       <div class="field-grid" style="margin-bottom:14px">
         <div class="field">
@@ -3189,7 +3427,7 @@ function openSettingsModal(activeTab = "appearance", opts = {}) {
 
       <div class="info-box" style="display:flex;flex-direction:column;gap:12px;margin-bottom:16px">
         <div class="field">
-          <label for="audioVolumeRange">Âm lượng: <strong id="audioVolumeLabel">${volPct}%</strong></label>
+          <label for="audioVolumeRange">Âm lượng giọng đọc &amp; hiệu ứng: <strong id="audioVolumeLabel">${volPct}%</strong></label>
           <div class="settings-volume-row">
             <span id="settingsVolIcon">${icon(volumeIconName(volPct / 100), 16)}</span>
             <input id="audioVolumeRange" type="range" min="0" max="100" step="5" value="${volPct}" />
@@ -3204,6 +3442,17 @@ function openSettingsModal(activeTab = "appearance", opts = {}) {
           </span>
           <span><strong>Tự đọc từ mới</strong></span>
         </label>
+
+        <div class="row-inline" style="justify-content:space-between;gap:10px;flex-wrap:wrap">
+          <label class="uiverse-switch-row" style="margin:0">
+            <span class="uiverse-switch">
+              <input type="checkbox" id="uiSfxToggle" ${uiSfxOn ? "checked" : ""} />
+              <span class="uiverse-slider"></span>
+            </span>
+            <span><strong>Âm thanh tương tác</strong> (Mèo kêu Meow, bấm nút, biểu tượng, lật thẻ)</span>
+          </label>
+          <button type="button" class="btn btn-sm" id="testMeowBtn" data-silent-click="1">🐱 Nghe mèo kêu</button>
+        </div>
       </div>
 
       <div class="row-inline" style="justify-content:space-between;margin-bottom:10px">
@@ -3261,6 +3510,19 @@ function openSettingsModal(activeTab = "appearance", opts = {}) {
       const checked = Boolean(e.target.checked);
       updateSettings({ autoPlayAudio: checked });
       showToast(checked ? "Đã bật tự đọc." : "Đã tắt tự đọc.", "info");
+    });
+    body.querySelector("#uiSfxToggle")?.addEventListener("change", (e) => {
+      const checked = Boolean(e.target.checked);
+      setUiSfxEnabled(checked);
+      updateSettings({ enableUiSfx: checked });
+      if (checked) playUiToggleSfx(true);
+      showToast(checked ? "Đã bật âm thanh mèo kêu & bấm nút." : "Đã tắt âm thanh tương tác UI.", "info");
+    });
+    body.querySelector("#testMeowBtn")?.addEventListener("click", () => {
+      const prev = isUiSfxEnabled();
+      setUiSfxEnabled(true);
+      playCatMeowSfx();
+      if (!prev) setUiSfxEnabled(false);
     });
     body.querySelector("#resetKbBtn").addEventListener("click", () => {
       updateSettings({ keybindings: { ...DEFAULT_KEYBINDINGS } });
@@ -3973,6 +4235,80 @@ async function bootstrap() {
   const initVol = typeof getSettings().audioVolume === "number" ? getSettings().audioVolume : 0.9;
   setAudioVolume(initVol);
   if (initVol > 0) lastNonZeroVolume = initVol;
+  setUiSfxEnabled(getSettings().enableUiSfx !== false);
+  initBgmFromSettings(getSettings());
+
+  const updateBgmHeaderPill = (bgm) => {
+    const btn = document.getElementById("bgmQuickBtn");
+    const lbl = document.getElementById("bgmQuickLabel");
+    if (!btn || !lbl) return;
+    btn.dataset.playing = String(Boolean(bgm.playing));
+    lbl.textContent = bgm.playing ? (bgm.trackMeta.shortTitle || bgm.trackMeta.title.slice(0, 12)) : "Nhạc";
+    btn.title = bgm.playing
+      ? `Đang phát: ${bgm.trackMeta.title} — Bấm để tắt (Chuột phải mở chọn nhạc)`
+      : "Bật nhạc nền dịu nhẹ (Chuột phải mở chọn bài trong Cài đặt)";
+  };
+  onBgmStateChange(updateBgmHeaderPill);
+  updateBgmHeaderPill(getBgmState());
+
+  const bgmBtn = document.getElementById("bgmQuickBtn");
+  bgmBtn?.addEventListener("click", () => {
+    const playing = toggleBgm();
+    updateSettings({ bgmEnabled: playing });
+    const st = getBgmState();
+    showToast(
+      playing ? `Đang phát nhạc nền: ${st.trackMeta.title}` : "Đã tạm dừng nhạc nền.",
+      playing ? "success" : "info"
+    );
+  });
+  bgmBtn?.addEventListener("contextmenu", (e) => {
+    e.preventDefault();
+    openSettingsModal("music");
+  });
+
+  // Global smart tactile UI click & toggle feedback (zero double-sound on mascots, word audio & arcade)
+  document.addEventListener(
+    "click",
+    (e) => {
+      const target = e.target?.closest?.(
+        "button, .nav-btn, .tab-btn, .theme-swatch-btn, .cat-variant-btn, .img-pick-tile, .bgm-track-card, .mode-pill-btn, .link-btn, .sync-pill, .icon-btn, .bgm-pill"
+      );
+      if (!target || target.disabled) return;
+      if (target.dataset.silentClick === "1") return;
+      if (target.closest(".mascot-actor, #toriFooterBrand, #arcadeStage, #toriIntroSplash")) return;
+      if (
+        target.matches(
+          "[data-test-audio], [data-stats-audio], [data-play-uk], [data-play-us], .audio-btn, .rate-btn, #testVolumeBtn, #pixelGuideFab"
+        )
+      ) {
+        return;
+      }
+      if (target.matches(".nav-btn, .tab-btn")) {
+        playUiTabSfx();
+      } else if (target.matches(".btn-danger, .is-danger")) {
+        playUiButtonSfx("danger");
+      } else if (target.id === "closeModalBtn") {
+        playUiButtonSfx("close");
+      } else if (target.matches(".btn-primary, .btn-arcade, .btn-yellow, .bgm-track-card")) {
+        playUiButtonSfx("primary");
+      } else {
+        playUiButtonSfx("default");
+      }
+    },
+    true
+  );
+
+  document.addEventListener(
+    "change",
+    (e) => {
+      const inp = e.target;
+      if (inp && inp.type === "checkbox" && inp.id !== "uiSfxToggle") {
+        playUiToggleSfx(Boolean(inp.checked));
+      }
+    },
+    true
+  );
+
   initAmbient3DScene();
   runIntroSplash();
   const footerBrandHost = document.getElementById("toriFooterBrand");
@@ -4009,7 +4345,7 @@ async function bootstrap() {
   document.getElementById("openSettingsBtn").addEventListener("click", () => openSettingsModal("appearance"));
   document.getElementById("openSyncBtn").addEventListener("click", () => openSettingsModal("sync"));
   document.getElementById("pixelGuideFab")?.addEventListener("click", () => {
-    playTileClickSfx(true);
+    playCatMeowSfx();
     openQuickGuideModal();
   });
 

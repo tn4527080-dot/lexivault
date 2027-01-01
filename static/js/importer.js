@@ -208,15 +208,25 @@ async function fallbackBrowserImageSearch(query, pos = "", limit = 6) {
   return results.slice(0, limit);
 }
 
-export async function searchWordImages(word, pos = "", customQuery = "", limit = 6) {
+export async function searchWordImages(
+  word,
+  pos = "",
+  customQuery = "",
+  limit = 8,
+  meaning = "",
+  definitionEn = ""
+) {
   const q = String(customQuery || "").trim();
   const w = String(word || "").trim();
-  const query = q || w;
+  const m = String(meaning || "").trim();
+  const query = q || w || m;
   if (!query) return [];
   try {
     const params = new URLSearchParams({
       word: w,
+      meaning: m,
       pos: String(pos || "").trim(),
+      definitionEn: String(definitionEn || "").slice(0, 220),
       q,
       limit: String(limit),
     });
@@ -338,29 +348,57 @@ async function fallbackBrowserEnrich(word) {
     }
   }
 
-  result.imageVersion = 2;
+  result.imageVersion = 3;
   return result;
 }
 
-export async function enrichWordsBatched(words, onProgress) {
-  const unique = [...new Set(words.map((w) => w.trim()).filter(Boolean))];
+export async function enrichWordsBatched(wordsOrItems, onProgress) {
+  const seen = new Set();
+  const uniqueItems = [];
+  for (const entry of wordsOrItems || []) {
+    const obj =
+      typeof entry === "string"
+        ? { word: entry.trim(), meaning: "", pos: "" }
+        : {
+            word: String(entry?.word || "").trim(),
+            meaning: String(entry?.meaning || "").trim(),
+            pos: String(entry?.pos || "").trim(),
+          };
+    if (!obj.word) continue;
+    const dedupeKey = `${obj.word.toLowerCase()}||${obj.meaning.toLowerCase()}`;
+    if (seen.has(dedupeKey)) continue;
+    seen.add(dedupeKey);
+    uniqueItems.push(obj);
+  }
   const map = {};
   const batchSize = 8;
   let done = 0;
 
-  for (let i = 0; i < unique.length; i += batchSize) {
-    const batch = unique.slice(i, i + batchSize);
+  for (let i = 0; i < uniqueItems.length; i += batchSize) {
+    const batch = uniqueItems.slice(i, i + batchSize);
     let backendOk = false;
     try {
       const resp = await fetch("/api/enrich", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ words: batch }),
+        body: JSON.stringify({
+          items: batch,
+          words: batch.map((x) => x.word),
+        }),
       });
       if (resp.ok) {
         const data = await resp.json();
         if (data.ok && data.results) {
           Object.assign(map, data.results);
+          for (const item of batch) {
+            const found = data.results[item.word] || data.results[item.word.toLowerCase()];
+            if (found) {
+              map[item.word.toLowerCase()] = found;
+              if (item.meaning) {
+                map[`${item.word.toLowerCase()}||${item.meaning.toLowerCase()}`] = found;
+              }
+            }
+          }
           backendOk = true;
         }
       }
@@ -369,12 +407,18 @@ export async function enrichWordsBatched(words, onProgress) {
     }
     if (!backendOk) {
       const entries = await Promise.all(
-        batch.map(async (word) => [word, await fallbackBrowserEnrich(word)])
+        batch.map(async (item) => [item, await fallbackBrowserEnrich(item.word)])
       );
-      for (const [w, res] of entries) map[w] = res;
+      for (const [item, res] of entries) {
+        map[item.word] = res;
+        map[item.word.toLowerCase()] = res;
+        if (item.meaning) {
+          map[`${item.word.toLowerCase()}||${item.meaning.toLowerCase()}`] = res;
+        }
+      }
     }
     done += batch.length;
-    if (onProgress) onProgress(done, unique.length);
+    if (onProgress) onProgress(done, uniqueItems.length);
   }
   return map;
 }

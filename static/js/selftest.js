@@ -37,7 +37,28 @@ import { getCanvasFrameStats, triggerBurst } from "./scene3d.js";
 import { HERO_CAT_VARIANTS, mountHeroCatStage, resolveSessionHeroCat } from "./hero_cat.js";
 import { mountToriBrandAnimation } from "./tori_brand.js";
 import { solveSpringLinear } from "./motion.js";
-import { isGameSfxEnabled, playCuteMeowSfx, playSplashPlopSfx, playTileClickSfx, setGameSfxEnabled } from "./game_sfx.js";
+import {
+  isGameSfxEnabled,
+  isUiSfxEnabled,
+  playCatMeowSfx,
+  playCuteMeowSfx,
+  playMascotIconSfx,
+  playSplashPlopSfx,
+  playTileClickSfx,
+  playUiButtonSfx,
+  playUiCardFlipSfx,
+  playUiRatingSfx,
+  setGameSfxEnabled,
+  setUiSfxEnabled,
+} from "./game_sfx.js";
+import {
+  BGM_TRACKS,
+  getBgmTrackMeta,
+  normalizeBgmTrack,
+  parseYoutubeVideoId,
+  setBgmRainOverlay,
+  setBgmVolume,
+} from "./bgm.js";
 import { ArcadeController } from "./games.js";
 
 function assert(cond, message) {
@@ -281,28 +302,28 @@ export async function runLexiVaultSelfTests() {
       ctrl.setTime(0.2);
       ctrl.setTime(0.65);
 
-      ctrl.setTime(2.8); // slow leisurely walk behind Tori with upright waving squirrel-plume tail
+      ctrl.setTime(2.35); // balanced walk behind Tori with upright waving tail
       const walkState = ctrl.getDebugState();
       assert(walkState.zIndex === 1 && canvas.style.zIndex === "1", "Walking cat must stay behind Tori (zIndex 1)");
-      assert(walkState.tailUpright === true, "Walking British Longhair must carry plume tail upright");
+      assert(walkState.tailUpright === true, "Walking cat must carry tail upright");
 
-      ctrl.setTime(6.2); // landing impact on top of Tori (o-r) -> elastic squash
+      ctrl.setTime(4.80); // landing impact on top of Tori (o-r) -> elastic squash
       const impactState = ctrl.getDebugState();
       assert(impactState.zIndex === 5 && canvas.style.zIndex === "5", "Jumping/perched cat must stay in front (zIndex 5)");
       const minScaleY = Math.min(impactState.letterScales.o, impactState.letterScales.r);
       assert(minScaleY < 0.94, `Expected visible elastic letter compression on o/r, got ${JSON.stringify(impactState.letterScales)}`);
 
-      ctrl.setTime(6.32); // just landed on perch spot
+      ctrl.setTime(4.92); // just landed on perch spot
       const perchStart = ctrl.getDebugState();
-      ctrl.setTime(6.74); // coiled at exact same perch spot right before jumping down
+      ctrl.setTime(5.34); // coiled at exact same perch spot right before jumping down
       const perchEnd = ctrl.getDebugState();
       assert(Math.abs(perchEnd.catX - perchStart.catX) < 1.0, `Cat must stay at single perch spot without walking on Tori (${perchStart.catX} vs ${perchEnd.catX})`);
 
-      ctrl.setTime(8.62); // finished morph + education reveal
+      ctrl.setTime(7.24); // finished morph + education reveal
       const endState = ctrl.getDebugState();
       assert(endState.morphToDot >= 0.99, `Expected morphToDot=1 at end, got ${endState.morphToDot}`);
       const eduChars = [...host.querySelectorAll(".tori-edu-char")];
-      assert(eduChars.every((el) => el.style.opacity === "1"), "All 9 education letters must be visible at t=8.62s");
+      assert(eduChars.every((el) => el.style.opacity === "1"), "All 9 education letters must be visible at t=7.24s");
       ctrl.destroy();
     } finally {
       host.remove();
@@ -485,6 +506,41 @@ export async function runLexiVaultSelfTests() {
     assert(normalizeSrsFormats([]).length === 4, "Empty format list must fall back to all 4 formats");
     const q = buildStudyQueue([freshCard, seenCard], "mixed", { now });
     assert(q.length === 2 && q[0].id === "s2", "Mixed SRS queue must prioritize due review card before new card");
+  });
+
+  run("Background Music (Fall Rain + Vietnamese ballads) catalog, YouTube parser, LWW merge & UI Meow/Click SFX work cleanly", () => {
+    assert(BGM_TRACKS.length === 9, `Expected 9 built-in gentle BGM tracks, got ${BGM_TRACKS.length}`);
+    assert(BGM_TRACKS.some((t) => t.id === "fall_rain"), "Missing default fall_rain track");
+    assert(BGM_TRACKS.filter((t) => t.category === "viet").length === 5, "Expected 5 gentle Vietnamese ballad tracks");
+    assert(normalizeBgmTrack("invalid_track") === "fall_rain", "Invalid track must fall back to fall_rain");
+    assert(getBgmTrackMeta("vn_xe_dap").title.includes("Xe Đạp"), "Expected Xe Đạp metadata");
+    assert(parseYoutubeVideoId("https://www.youtube.com/watch?v=jfKfPfyJRdk") === "jfKfPfyJRdk", "YouTube watch URL parse failed");
+    assert(parseYoutubeVideoId("https://youtu.be/5qap5aO4i9A") === "5qap5aO4i9A", "YouTube short URL parse failed");
+    assert(parseYoutubeVideoId("not a url") === "", "Invalid YouTube URL must return empty string");
+
+    assert(Math.abs(setBgmVolume(0.42) - 0.42) < 0.001, "BGM volume set failed");
+    assert(setBgmRainOverlay(true) === true, "BGM rain overlay set failed");
+
+    const merged = mergeSnapshots(
+      { settings: { bgmEnabled: false, bgmTrack: "fall_rain", bgmVolume: 0.25, enableUiSfx: true, updatedAt: 10 } },
+      { settings: { bgmEnabled: true, bgmTrack: "vn_nang_tho", bgmVolume: 0.48, bgmRainOverlay: false, enableUiSfx: false, updatedAt: 25 } }
+    );
+    assert(merged.settings.bgmEnabled === true && merged.settings.bgmTrack === "vn_nang_tho", "BGM LWW merge failed");
+    assert(Math.abs(merged.settings.bgmVolume - 0.48) < 0.001, "bgmVolume LWW merge failed");
+    assert(merged.settings.bgmRainOverlay === false && merged.settings.enableUiSfx === false, "Rain/UI-SFX LWW merge failed");
+
+    const origUi = isUiSfxEnabled();
+    try {
+      assert(setUiSfxEnabled(false) === false && isUiSfxEnabled() === false, "UI SFX disable failed");
+      playCatMeowSfx(0);
+      playMascotIconSfx("srs");
+      playUiButtonSfx("primary");
+      playUiCardFlipSfx(true);
+      playUiRatingSfx(4);
+      assert(setUiSfxEnabled(true) === true && isUiSfxEnabled() === true, "UI SFX enable failed");
+    } finally {
+      setUiSfxEnabled(origUi);
+    }
   });
 
   const allPassed = results.every((r) => r.passed);

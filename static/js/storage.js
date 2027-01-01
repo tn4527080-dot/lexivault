@@ -71,6 +71,24 @@ export function normalizeHeroCatMode(mode) {
   return VALID_HERO_CAT_MODES.has(mode) ? mode : "random";
 }
 
+const VALID_BGM_TRACKS = new Set([
+  "fall_rain",
+  "rain_night",
+  "lofi_study",
+  "sunny_breeze",
+  "vn_xe_dap",
+  "vn_giac_mo_trua",
+  "vn_thang_tu",
+  "vn_nang_tho",
+  "vn_co_hen_thanh_xuan",
+  "custom_youtube",
+  "custom_file",
+]);
+
+export function normalizeBgmTrackId(track) {
+  return VALID_BGM_TRACKS.has(track) ? track : "fall_rain";
+}
+
 export function defaultSettings() {
   return {
     theme: "tid",
@@ -80,6 +98,12 @@ export function defaultSettings() {
     audioAccent: "us",
     audioVolume: 0.9,
     autoPlayAudio: true,
+    enableUiSfx: true,
+    bgmEnabled: false,
+    bgmTrack: "fall_rain",
+    bgmVolume: 0.32,
+    bgmRainOverlay: true,
+    bgmYoutubeUrl: "",
     desiredRetention: 0.9,
     dailyNewLimit: 30,
     fsrsVersion: 7,
@@ -179,6 +203,8 @@ export function mergeSnapshots(a, b) {
   };
   const rawVol = winnerSet.audioVolume ?? loserSet.audioVolume ?? 0.9;
   const audioVolume = Math.max(0, Math.min(1, safeNum(rawVol, 0.9)));
+  const rawBgmVol = winnerSet.bgmVolume ?? loserSet.bgmVolume ?? 0.32;
+  const bgmVolume = Math.max(0, Math.min(1, safeNum(rawBgmVol, 0.32)));
   const settings = {
     ...defaultSettings(),
     ...loserSet,
@@ -189,6 +215,12 @@ export function mergeSnapshots(a, b) {
     enablePixelBursts: (winnerSet.enablePixelBursts ?? loserSet.enablePixelBursts) !== false,
     audioVolume,
     autoPlayAudio: (winnerSet.autoPlayAudio ?? loserSet.autoPlayAudio) !== false,
+    enableUiSfx: (winnerSet.enableUiSfx ?? loserSet.enableUiSfx) !== false,
+    bgmEnabled: Boolean(winnerSet.bgmEnabled ?? loserSet.bgmEnabled ?? false),
+    bgmTrack: normalizeBgmTrackId(winnerSet.bgmTrack ?? loserSet.bgmTrack),
+    bgmVolume,
+    bgmRainOverlay: (winnerSet.bgmRainOverlay ?? loserSet.bgmRainOverlay) !== false,
+    bgmYoutubeUrl: String(winnerSet.bgmYoutubeUrl ?? loserSet.bgmYoutubeUrl ?? "").trim().slice(0, 320),
     fsrsVersion: 7,
     fsrsWeights: normalizeWeights(winnerSet.fsrsWeights || loserSet.fsrsWeights),
     learningSteps: normalizeSteps(winnerSet.learningSteps || loserSet.learningSteps, LEARNING_STEPS_MIN),
@@ -891,7 +923,7 @@ export async function applyRemoteSnapshot(remoteSnap) {
 
 export async function replaceWithSnapshot(incomingSnap) {
   if (!incomingSnap || !Array.isArray(incomingSnap.decks) || !Array.isArray(incomingSnap.cards)) {
-    throw new Error("File sao lưu không đúng định dạng LexiVault.");
+    throw new Error("File sao lưu không đúng định dạng Torisfl.");
   }
   const normalized = mergeSnapshots(incomingSnap, { schemaVersion: 1, decks: [], cards: [], reviewLogs: [], settings: {} });
   state = normalized;

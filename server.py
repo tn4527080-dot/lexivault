@@ -14,6 +14,7 @@ import contextlib
 import csv
 import hashlib
 import hmac
+import html as html_lib
 import http.server
 import io
 import json
@@ -79,6 +80,8 @@ BROWSER_UA = (
     "Mozilla/5.0 (Windows NT 10.0; Win64; x64) "
     "AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0.0.0 Safari/537.36"
 )
+WIKI_UA = "TorisflVocabApp/2.0 (Educational Flashcards; contact: support@torisfl.local)"
+IMAGE_ENRICH_VERSION = 3
 
 
 def now_ms() -> int:
@@ -95,6 +98,24 @@ FSRS7_DEFAULT_WEIGHTS = [
 
 VALID_PIXEL_THEMES = {"tid", "sky8bit", "cream", "sakura8bit", "cosmos", "arcade"}
 VALID_HERO_CAT_MODES = {"random", "yarn", "butterfly", "nap", "scholar", "fishbox"}
+VALID_BGM_TRACKS = {
+    "fall_rain",
+    "rain_night",
+    "lofi_study",
+    "sunny_breeze",
+    "vn_xe_dap",
+    "vn_giac_mo_trua",
+    "vn_thang_tu",
+    "vn_nang_tho",
+    "vn_co_hen_thanh_xuan",
+    "custom_youtube",
+    "custom_file",
+}
+
+
+def normalize_bgm_track(track: Any) -> str:
+    t = str(track or "").strip()
+    return t if t in VALID_BGM_TRACKS else "fall_rain"
 
 
 def normalize_hero_cat_mode(mode: Any) -> str:
@@ -129,6 +150,12 @@ def empty_snapshot() -> dict[str, Any]:
             "audioAccent": "us",
             "audioVolume": 0.9,
             "autoPlayAudio": True,
+            "enableUiSfx": True,
+            "bgmEnabled": False,
+            "bgmTrack": "fall_rain",
+            "bgmVolume": 0.32,
+            "bgmRainOverlay": True,
+            "bgmYoutubeUrl": "",
             "desiredRetention": 0.9,
             "dailyNewLimit": 30,
             "fsrsVersion": 7,
@@ -243,6 +270,16 @@ def merge_snapshots(a: dict[str, Any] | None, b: dict[str, Any] | None) -> dict[
         vol_num = 0.9
     merged_settings["audioVolume"] = max(0.0, min(1.0, vol_num))
     merged_settings["autoPlayAudio"] = merged_settings.get("autoPlayAudio") is not False
+    merged_settings["enableUiSfx"] = merged_settings.get("enableUiSfx") is not False
+    merged_settings["bgmEnabled"] = bool(merged_settings.get("bgmEnabled", False))
+    merged_settings["bgmTrack"] = normalize_bgm_track(merged_settings.get("bgmTrack"))
+    try:
+        bgm_vol_num = float(merged_settings.get("bgmVolume", 0.32))
+    except (TypeError, ValueError):
+        bgm_vol_num = 0.32
+    merged_settings["bgmVolume"] = max(0.0, min(1.0, bgm_vol_num))
+    merged_settings["bgmRainOverlay"] = merged_settings.get("bgmRainOverlay") is not False
+    merged_settings["bgmYoutubeUrl"] = str(merged_settings.get("bgmYoutubeUrl") or "").strip()[:320]
     merged_settings["theme"] = normalize_theme_id(merged_settings.get("theme"))
     merged_settings["heroCatMode"] = normalize_hero_cat_mode(merged_settings.get("heroCatMode"))
     merged_settings["enablePixelCursor"] = merged_settings.get("enablePixelCursor") is not False
@@ -593,86 +630,602 @@ def score_openverse_item(
     return score, url
 
 
-def search_image_candidates(
-    word: str, pos: str = "", query_override: str = "", limit: int = 6
-) -> list[dict[str, str]]:
-    search_q = (query_override or word or "").strip()
-    if not search_q:
-        return []
-    clean = search_q.lower()
-    tokens = [t for t in re.findall(r"[a-z0-9]+", clean) if len(t) >= 2]
-    max_items = max(1, min(12, int(limit or 6)))
-    candidates: list[tuple[int, dict[str, str]]] = []
-    seen_urls: set[str] = set()
+WATERMARK_OR_NOISE_HOST_RE = re.compile(
+    r"(shutterstock|dreamstime|alamy|gettyimages|istockphoto|123rf|depositphotos|vecteezy|"
+    r"bigstock|canstock|pond5|agefotostock|stock\.adobe|megapixl|colourbox|yayimages|"
+    r"vectorstock|freepik\.com/premium|plus\.unsplash\.com|watermark|pngtree|pikbest|"
+    r"susercontent|cf\.shopee|dictionary\.com|cambridge\.org|oxfordlearnersdictionaries|"
+    r"merriam-webster|vocabulary\.com|quizlet|wordwall|slideshare|studocu|scribd|"
+    r"shopee|lazada|tiki\.vn|sendo\.vn|amazon\.|ebay\.|walmart\.|"
+    r"tiktok\.com|facebook\.com|instagram\.com|pinterest\.|pinimg\.com/originals/.*"
+    r"|text-quote|quote-)",
+    re.IGNORECASE,
+)
+TRUSTED_PHOTO_CDN_RE = re.compile(
+    r"^https://(images\.unsplash\.com|images\.pexels\.com|cdn\.pixabay\.com|"
+    r"upload\.wikimedia\.org|live\.staticflickr\.com|cdn\.britannica\.com|"
+    r"inaturalist-open-data\.s3\.amazonaws\.com|pixnio\.com|c\.pxhere\.com)/",
+    re.IGNORECASE,
+)
+BING_NOISE_TITLE_RE = re.compile(
+    r"\b(logo|wallpaper\s+quote|meme|clipart|coloring\s+page|worksheet|flashcard|"
+    r"definition|meaning|synonym|pronunciation|dictionary|translation|vocabulary|"
+    r"infographic|chart|table|diagram|lyrics|chords|pdf|ppt|slide|stock\s+vector|"
+    r"royalty[\s-]free\s+vector|vector\s+png|png\s+miễn\s+phí|watermark|shutterstock|"
+    r"alamy|dreamstime|getty|istock|shopee|lazada|tiki|sendo|giá\s+rẻ|mua\s+ngay|"
+    r"nghĩa\s+là\s+gì|từ\s+điển|phát\s+âm|bài\s+tập|trắc\s+nghiệm)\b",
+    re.IGNORECASE,
+)
+VI_WIKI_NOISE_RE = re.compile(
+    r"\b(phim|bài hát|album|ca sĩ|diễn viên|chính trị gia|cầu thủ|tiểu thuyết|trò chơi|"
+    r"xã|phường|huyện|tỉnh|thành phố|quận|thị trấn|công ty|tập đoàn|thương hiệu|định hướng|"
+    r"tên gọi|họ người|tạp chí|tờ báo)\b",
+    re.IGNORECASE,
+)
+VI_CHAR_RE = re.compile(
+    r"[àáạảãâầấậẩẫăằắặẳẵèéẹẻẽêềếệểễìíịỉĩòóọỏõôồốộổỗơờớợởỡùúụủũưừứựửữỳýỵỷỹđ]",
+    re.IGNORECASE,
+)
+EN_STOPWORDS = {
+    "the", "and", "for", "with", "that", "this", "from", "into", "about", "over",
+    "under", "very", "more", "most", "some", "such", "than", "then", "when", "what",
+    "which", "their", "there", "these", "those", "being", "having", "make", "made",
+    "used", "using", "something", "someone", "person", "people", "thing", "things",
+    "state", "quality", "manner", "action", "process", "act", "fact", "way", "part",
+    "kind", "type", "form", "relating", "related", "characterized", "showing",
+    "causing", "feeling", "able", "like", "noun", "verb", "adjective", "adverb",
+    "especially", "often", "usually", "without", "within", "between", "through",
+    "become", "becoming", "give", "take", "move", "moving", "full", "free",
+}
+_VI_TO_EN_CACHE: dict[str, str] = {}
+_VI_TO_EN_LOCK = threading.Lock()
 
-    def add_cand(score: int, url: str, title: str, source: str) -> None:
-        if not url or not url.startswith("https://") or url in seen_urls:
-            return
-        seen_urls.add(url)
-        candidates.append((score, {"url": url, "title": title[:120], "source": source}))
 
-    # 0. Optional Pexels API (high-quality photographic matches when configured)
-    pexels_key = os.environ.get("PEXELS_API_KEY", "").strip()
-    if pexels_key:
+def clean_vietnamese_meaning(meaning: str) -> tuple[str, list[str]]:
+    """Clean raw Vietnamese meaning into (primary_sense, all_senses)."""
+    raw = str(meaning or "").strip()
+    if not raw:
+        return "", []
+    # Remove bracketed grammar/POS annotations like (n), (adj), (nghĩa bóng), [v]
+    cleaned = re.sub(r"\([^)]*\)|\[[^\]]*\]|\{[^}]*\}", " ", raw)
+    cleaned = re.sub(r"^\s*(?:n|v|adj|adv|prep|conj|idm|phr)\.?\s*[:\-–]\s*", "", cleaned, flags=re.IGNORECASE)
+    cleaned = re.sub(r"[~•·]+", " ", cleaned)
+    parts = [re.sub(r"\s+", " ", p).strip(" .,:;-–—\"'") for p in re.split(r"[;/|,\n]+", cleaned)]
+    senses = [p for p in parts if len(p) >= 2]
+    if not senses:
+        fallback = re.sub(r"\s+", " ", cleaned).strip(" .,:;-–—\"'")
+        return fallback, ([fallback] if fallback else [])
+    return senses[0], senses[:3]
+
+
+def translate_vi_to_en(vi_text: str) -> str:
+    """Fast, free, cached Vietnamese -> English concept translation for visual disambiguation."""
+    text = str(vi_text or "").strip()
+    if not text:
+        return ""
+    if not VI_CHAR_RE.search(text) and re.fullmatch(r"[a-zA-Z0-9\s'-]+", text):
+        return text.lower()
+    cache_key = text.lower()
+    with _VI_TO_EN_LOCK:
+        if cache_key in _VI_TO_EN_CACHE:
+            return _VI_TO_EN_CACHE[cache_key]
+
+    translated = ""
+    # 1. Google Translate lightweight gtx endpoint (fast, accurate for Vietnamese phrases)
+    try:
+        gt_url = (
+            "https://translate.googleapis.com/translate_a/single"
+            f"?client=gtx&sl=vi&tl=en&dt=t&q={urllib.parse.quote(text)}"
+        )
+        gt_data = json.loads(_fetch_text(gt_url, timeout=3.2))
+        if isinstance(gt_data, list) and gt_data and isinstance(gt_data[0], list):
+            chunks = [str(seg[0] or "") for seg in gt_data[0] if isinstance(seg, list) and seg]
+            translated = " ".join(chunks).strip()
+    except Exception:
+        pass
+
+    # 2. MyMemory fallback
+    if not translated:
         try:
-            px_url = f"https://api.pexels.com/v1/search?query={urllib.parse.quote(search_q)}&per_page={max(6, max_items)}"
+            mm_url = (
+                "https://api.mymemory.translated.net/get"
+                f"?q={urllib.parse.quote(text)}&langpair=vi|en"
+            )
+            mm_data = json.loads(_fetch_text(mm_url, timeout=3.5))
+            cand = str((mm_data.get("responseData") or {}).get("translatedText") or "").strip()
+            if cand and "MYMEMORY WARNING" not in cand.upper():
+                translated = cand
+        except Exception:
+            pass
+
+    # Clean translation to crisp English concept words (max 5 words)
+    translated = re.sub(r"\([^)]*\)", " ", translated)
+    translated = re.split(r"[;,/\n]", translated)[0]
+    translated = re.sub(r"^(?:a|an|the|to|be)\s+", "", translated.strip(), flags=re.IGNORECASE)
+    words = [w for w in re.findall(r"[a-zA-Z]+", translated.lower()) if len(w) >= 2][:5]
+    final_en = " ".join(words)
+
+    with _VI_TO_EN_LOCK:
+        if len(_VI_TO_EN_CACHE) > 2000:
+            _VI_TO_EN_CACHE.clear()
+        _VI_TO_EN_CACHE[cache_key] = final_en
+    return final_en
+
+
+def extract_visual_cues(definition_en: str, synonyms: list[str] | None, word: str) -> list[str]:
+    """Extract 1-3 concrete English cues from synonyms/definition to visualize abstract words."""
+    word_low = str(word or "").strip().lower()
+    cues: list[str] = []
+    seen = {word_low}
+
+    for syn in synonyms or []:
+        s = re.sub(r"[^a-z\s]", "", str(syn or "").lower()).strip()
+        if s and s not in seen and len(s) >= 3 and " " not in s and s not in EN_STOPWORDS:
+            seen.add(s)
+            cues.append(s)
+            if len(cues) >= 2:
+                break
+
+    if definition_en and len(cues) < 3:
+        first_line = str(definition_en).split("\n")[0]
+        first_line = re.sub(r"\([^)]*\)", " ", first_line)
+        for tok in re.findall(r"[a-z]{4,}", first_line.lower()):
+            if tok not in seen and tok not in EN_STOPWORDS:
+                seen.add(tok)
+                cues.append(tok)
+                if len(cues) >= 3:
+                    break
+    return cues
+
+
+def build_bilingual_image_plan(
+    word: str,
+    meaning: str = "",
+    pos: str = "",
+    definition_en: str = "",
+    synonyms: list[str] | None = None,
+    query_override: str = "",
+    vi_en_override: str | None = None,
+) -> dict[str, Any]:
+    """Build bilingual (English + Vietnamese) visual queries & scoring tokens."""
+    override = str(query_override or "").strip()
+    clean_word = str(word or "").strip().lower()
+    pos_clean = str(pos or "").strip().lower().rstrip(".")
+    vi_primary, vi_senses = clean_vietnamese_meaning(meaning)
+
+    if override:
+        has_vi = bool(VI_CHAR_RE.search(override))
+        en_q = translate_vi_to_en(override) if (has_vi and vi_en_override is None) else (vi_en_override if has_vi else override)
+        en_q = (en_q or override).strip()
+        en_tokens = [t for t in re.findall(r"[a-z0-9]{2,}", en_q.lower()) if t not in EN_STOPWORDS]
+        vi_tokens = [t for t in re.findall(r"[^\W\d_]{2,}", override.lower()) if len(t) >= 2] if has_vi else []
+        return {
+            "primary_en": en_q,
+            "secondary_en": override if not has_vi else en_q,
+            "vi_query": override if has_vi else "",
+            "wiki_en_title": "" if has_vi else override,
+            "wiki_vi_title": override if has_vi else "",
+            "en_tokens": en_tokens,
+            "vi_tokens": vi_tokens,
+            "flickr_tags": en_tokens[:3],
+            "vi_en": en_q if has_vi else "",
+            "disambiguated": False,
+            "is_override": True,
+        }
+
+    vi_en = vi_en_override if vi_en_override is not None else (translate_vi_to_en(vi_primary) if vi_primary else "")
+    vi_en = str(vi_en or "").strip().lower()
+    cues = extract_visual_cues(definition_en, synonyms, clean_word)
+
+    word_tokens = [t for t in re.findall(r"[a-z0-9]{2,}", clean_word) if t not in EN_STOPWORDS]
+    vi_en_tokens = [t for t in re.findall(r"[a-z0-9]{2,}", vi_en) if t not in EN_STOPWORDS]
+    vi_tokens = [
+        t for sense in vi_senses for t in re.findall(r"[^\W\d_]{2,}", sense.lower())
+        if len(t) >= 2
+    ]
+
+    # Detect homonym / sense disambiguation (e.g., word="bank", meaning="bờ sông" -> vi_en="riverside"):
+    # When vi_en is concrete and does NOT share tokens with clean_word, prioritize vi_en directly
+    # so search engines don't merge them into false proper nouns like "Riverside Bank"!
+    overlap = bool(set(word_tokens) & set(vi_en_tokens))
+    disambiguated = bool(vi_en_tokens and word_tokens and not overlap and pos_clean not in NON_NOUN_POS_SET)
+
+    if disambiguated:
+        primary_en = f"{vi_en} photography"
+        secondary_en = vi_en
+        wiki_en_title = vi_en
+        flickr_tags = vi_en_tokens[:3]
+    elif pos_clean in NON_NOUN_POS_SET:
+        # Adjectives / verbs / adverbs benefit hugely from combining EN word + VI meaning translation + visual scene cues
+        parts: list[str] = []
+        if clean_word:
+            parts.append(clean_word)
+        for tok in vi_en_tokens[:2]:
+            if tok not in parts and tok not in clean_word:
+                parts.append(tok)
+        for cue in cues[:2]:
+            if cue not in parts:
+                parts.append(cue)
+        core = " ".join(parts[:4]).strip() or clean_word
+        primary_en = f"{core} scene photography"
+        secondary_en = " ".join(parts[:3]).strip() or clean_word
+        wiki_en_title = ""
+        flickr_tags = [t for t in re.findall(r"[a-z]{3,}", secondary_en) if t not in EN_STOPWORDS][:3]
+    else:
+        # Concrete nouns or unknown POS
+        if vi_en_tokens and overlap and len(vi_en_tokens) > len(word_tokens):
+            primary_en = f"{vi_en} photo"
+            secondary_en = vi_en
+            wiki_en_title = clean_word
+            flickr_tags = vi_en_tokens[:3]
+        elif vi_en_tokens and not overlap:
+            # Unknown POS where VI translates differently (e.g. verb/adj without POS tag)
+            primary_en = f"{vi_en} {clean_word} photography" if len(vi_en_tokens) == 1 else f"{vi_en} photography"
+            secondary_en = vi_en
+            wiki_en_title = vi_en if len(vi_en_tokens) <= 2 else clean_word
+            flickr_tags = (vi_en_tokens + word_tokens)[:3]
+        else:
+            cue_tail = f" {cues[0]}" if cues and len(word_tokens) == 1 else ""
+            primary_en = f"{clean_word}{cue_tail} photography".strip()
+            secondary_en = clean_word
+            wiki_en_title = clean_word
+            flickr_tags = (word_tokens + cues)[:3]
+
+    vi_query = ""
+    if vi_primary:
+        vi_query = f"{vi_primary} hình ảnh" if len(vi_primary.split()) <= 2 else vi_primary
+
+    en_tokens = list(dict.fromkeys(vi_en_tokens + word_tokens + cues))[:8]
+    return {
+        "primary_en": primary_en,
+        "secondary_en": secondary_en,
+        "vi_query": vi_query,
+        "wiki_en_title": wiki_en_title,
+        "wiki_vi_title": vi_primary,
+        "en_tokens": en_tokens,
+        "vi_tokens": list(dict.fromkeys(vi_tokens))[:8],
+        "flickr_tags": flickr_tags or word_tokens[:2],
+        "vi_en": vi_en,
+        "disambiguated": disambiguated,
+        "is_override": False,
+    }
+
+
+def _classify_photo_host(url: str, fallback_label: str = "Web Photo") -> tuple[str, int, bool]:
+    """Return (source_label, host_quality_bonus, is_trusted_direct_cdn)."""
+    low = url.lower()
+    if "images.unsplash.com" in low:
+        return "Unsplash", 8, True
+    if "images.pexels.com" in low:
+        return "Pexels", 8, True
+    if "cdn.pixabay.com" in low:
+        return "Pixabay", 7, True
+    if "live.staticflickr.com" in low:
+        return "Flickr", 5, True
+    if "upload.wikimedia.org" in low:
+        return "Wikimedia", 4, True
+    if "cdn.britannica.com" in low:
+        return "Britannica", 5, True
+    if "inaturalist-open-data.s3.amazonaws.com" in low:
+        return "iNaturalist", 6, True
+    if "pixnio.com" in low or "pxhere.com" in low:
+        return "FreePhoto", 5, True
+    return fallback_label, 1, False
+
+
+def _upgrade_bing_turl(turl: str) -> str:
+    """Upgrade Bing cached thumbnail URL to a crisp 640x440 flashcard photo."""
+    if not turl or "mm.bing.net/th?" not in turl:
+        return turl
+    cleaned = re.sub(r"&(w|h|c|rs|p)=\d+", "", turl)
+    return f"{cleaned}&w=640&h=440&c=7&rs=1&p=0"
+
+
+def _fetch_bing_photo_candidates(
+    query: str,
+    en_tokens: list[str],
+    vi_tokens: list[str],
+    mkt: str = "en-US",
+    base_label: str = "Web Photo",
+    max_take: int = 8,
+) -> list[tuple[int, dict[str, str]]]:
+    """Fetch watermark-free, rich photographic images from Bing Visual Search (EN or VI)."""
+    q = str(query or "").strip()
+    if not q:
+        return []
+    out: list[tuple[int, dict[str, str]]] = []
+    try:
+        url = (
+            "https://www.bing.com/images/async?"
+            f"q={urllib.parse.quote(q)}&first=1&count=18&adlt=strict&mkt={urllib.parse.quote(mkt)}"
+            "&qft=+filterui:photo-photo"
+        )
+        lang_hdr = "vi-VN,vi;q=0.95,en;q=0.7" if mkt.startswith("vi") else "en-US,en;q=0.9,vi;q=0.5"
+        raw = _fetch_text(url, timeout=4.5, headers={"Accept-Language": lang_hdr})
+        blocks = re.findall(r'class="iusc"[^>]*\bm="([^"]+)"', raw)
+        for rank_idx, raw_block in enumerate(blocks):
+            if len(out) >= max_take:
+                break
+            try:
+                obj = json.loads(html_lib.unescape(raw_block))
+            except Exception:
+                continue
+            murl = str(obj.get("murl") or "").strip()
+            turl = str(obj.get("turl") or "").strip()
+            title = str(obj.get("t") or q).strip()
+            if not murl.startswith("https://") and not turl.startswith("https://"):
+                continue
+            if WATERMARK_OR_NOISE_HOST_RE.search(murl) or IMAGE_NOISE_URL_RE.search(murl):
+                continue
+            if BING_NOISE_TITLE_RE.search(title):
+                continue
+
+            src_label, host_bonus, trusted_cdn = _classify_photo_host(murl, base_label)
+            chosen_url = murl if (trusted_cdn and murl.startswith("https://")) else (_upgrade_bing_turl(turl) if turl.startswith("https://") else murl)
+            if not chosen_url.startswith("https://"):
+                continue
+
+            low_title = title.lower()
+            low_url = murl.lower()
+            score = 13 + host_bonus - min(rank_idx, 6)
+            en_hits = sum(1 for tok in en_tokens[:5] if tok in low_title or tok in low_url)
+            vi_hits = sum(1 for tok in vi_tokens[:5] if tok in low_title)
+            score += min(6, en_hits * 2 + vi_hits * 3)
+            if mkt.startswith("vi") and vi_hits > 0:
+                score += 2
+            out.append((score, {"url": chosen_url, "title": title[:120], "source": src_label}))
+    except Exception:
+        pass
+    return out
+
+
+def _fetch_vi_wikipedia_candidates(vi_title: str) -> tuple[list[tuple[int, dict[str, str]]], str]:
+    """Query Vietnamese Wikipedia for a clean concept thumbnail AND linked English title."""
+    title = str(vi_title or "").strip()
+    if not title:
+        return [], ""
+    out: list[tuple[int, dict[str, str]]] = []
+    linked_en = ""
+    try:
+        search_url = (
+            "https://vi.wikipedia.org/w/api.php?action=query&list=search"
+            f"&srsearch={urllib.parse.quote(title)}&srlimit=3&format=json"
+        )
+        s_data = json.loads(_fetch_text(search_url, timeout=4.0, headers={"User-Agent": WIKI_UA}))
+        hits = (s_data.get("query") or {}).get("search") or []
+        best_title = ""
+        title_low = title.lower()
+        for h in hits:
+            h_title = str(h.get("title") or "").strip()
+            snippet = re.sub(r"<[^>]+>", " ", str(h.get("snippet") or ""))
+            if not h_title or VI_WIKI_NOISE_RE.search(f"{h_title} {snippet}"):
+                continue
+            if h_title.lower() == title_low or title_low in h_title.lower():
+                best_title = h_title
+                break
+            if not best_title:
+                best_title = h_title
+        if not best_title:
+            return [], ""
+
+        info_url = (
+            "https://vi.wikipedia.org/w/api.php?action=query"
+            f"&titles={urllib.parse.quote(best_title)}"
+            "&prop=pageimages|langlinks|description&piprop=thumbnail&pithumbsize=640"
+            "&lllang=en&redirects=1&format=json"
+        )
+        i_data = json.loads(_fetch_text(info_url, timeout=4.0, headers={"User-Agent": WIKI_UA}))
+        pages = (i_data.get("query") or {}).get("pages") or {}
+        for page in pages.values():
+            if not isinstance(page, dict) or page.get("missing") is not None:
+                continue
+            desc = str(page.get("description") or "")
+            if VI_WIKI_NOISE_RE.search(desc):
+                continue
+            ll = page.get("langlinks") or []
+            if ll and isinstance(ll[0], dict):
+                linked_en = str(ll[0].get("*") or "").strip()
+            thumb = str((page.get("thumbnail") or {}).get("source") or "").strip()
+            if thumb.startswith("https://") and not IMAGE_NOISE_URL_RE.search(thumb):
+                exact_bonus = 4 if best_title.lower() == title_low else 1
+                out.append((15 + exact_bonus, {"url": thumb, "title": best_title[:120], "source": "Wiki VI"}))
+    except Exception:
+        pass
+    return out, linked_en
+
+
+def _fetch_flickr_candidates(tags: list[str], en_tokens: list[str], max_take: int = 5) -> list[tuple[int, dict[str, str]]]:
+    """Fetch high-aesthetic real photography from Flickr Public Feed (no API key needed)."""
+    clean_tags = [re.sub(r"[^a-z0-9]", "", t.lower()) for t in tags if t]
+    clean_tags = [t for t in clean_tags if len(t) >= 2][:3]
+    if not clean_tags:
+        return []
+    out: list[tuple[int, dict[str, str]]] = []
+    try:
+        fl_url = (
+            "https://api.flickr.com/services/feeds/photos_public.gne"
+            f"?format=json&nojsoncallback=1&tagmode=all&tags={urllib.parse.quote(','.join(clean_tags))}"
+        )
+        fl_data = json.loads(_fetch_text(fl_url, timeout=4.0, headers={"User-Agent": WIKI_UA}))
+        for idx, item in enumerate(fl_data.get("items") or []):
+            if len(out) >= max_take:
+                break
+            raw_m = str((item.get("media") or {}).get("m") or "").strip()
+            if not raw_m.startswith("https://"):
+                continue
+            # Upgrade Flickr _m (240px) -> _z (640px crisp landscape/portrait)
+            hi_url = re.sub(r"_m(\.[a-z]+)$", r"_z\1", raw_m)
+            title = str(item.get("title") or " ".join(clean_tags)).strip()
+            if BING_NOISE_TITLE_RE.search(title):
+                continue
+            low_title = f"{title} {item.get('tags') or ''}".lower()
+            hits = sum(1 for tok in en_tokens[:5] if tok in low_title)
+            score = 12 + min(5, hits * 2) - min(idx, 3)
+            out.append((score, {"url": hi_url, "title": title[:120], "source": "Flickr"}))
+    except Exception:
+        pass
+    return out
+
+
+def search_image_candidates(
+    word: str,
+    pos: str = "",
+    query_override: str = "",
+    limit: int = 8,
+    meaning: str = "",
+    definition_en: str = "",
+    synonyms: list[str] | None = None,
+) -> list[dict[str, str]]:
+    """Rich bilingual (English + Vietnamese) multi-source photographic image search."""
+    if not str(query_override or word or meaning or "").strip():
+        return []
+    max_items = max(1, min(12, int(limit or 8)))
+    plan = build_bilingual_image_plan(
+        word=word,
+        meaning=meaning,
+        pos=pos,
+        definition_en=definition_en,
+        synonyms=synonyms,
+        query_override=query_override,
+    )
+    primary_en = plan["primary_en"]
+    secondary_en = plan["secondary_en"]
+    vi_query = plan["vi_query"]
+    en_tokens = plan["en_tokens"]
+    vi_tokens = plan["vi_tokens"]
+
+    scored_pool: list[tuple[int, dict[str, str]]] = []
+
+    def task_pexels() -> list[tuple[int, dict[str, str]]]:
+        pexels_key = os.environ.get("PEXELS_API_KEY", "").strip()
+        if not pexels_key or not secondary_en:
+            return []
+        res: list[tuple[int, dict[str, str]]] = []
+        try:
+            px_url = f"https://api.pexels.com/v1/search?query={urllib.parse.quote(secondary_en)}&per_page={max(6, max_items)}"
             px_data = json.loads(
-                _fetch_text(
-                    px_url,
-                    timeout=4.5,
-                    headers={"Authorization": pexels_key, "User-Agent": "LexiVault/1.0"},
-                )
+                _fetch_text(px_url, timeout=4.2, headers={"Authorization": pexels_key, "User-Agent": WIKI_UA})
             )
             for idx, photo in enumerate(px_data.get("photos") or []):
                 src = (photo.get("src") or {}).get("medium") or ""
                 if isinstance(src, str) and src.startswith("https://"):
-                    add_cand(20 - min(idx, 5), src, str(photo.get("alt") or search_q), "Pexels")
+                    res.append((25 - min(idx, 5), {"url": src, "title": str(photo.get("alt") or secondary_en)[:120], "source": "Pexels"}))
         except Exception:
             pass
+        return res
 
-    # 1. Filtered Wikipedia REST summary (only for concrete nouns / non-override lookups)
-    pos_clean = str(pos or "").strip().lower().rstrip(".")
-    if not query_override and pos_clean not in NON_NOUN_POS_SET:
+    def task_pixabay() -> list[tuple[int, dict[str, str]]]:
+        pb_key = os.environ.get("PIXABAY_API_KEY", "").strip()
+        if not pb_key or not secondary_en:
+            return []
+        res: list[tuple[int, dict[str, str]]] = []
         try:
-            w_url = f"https://en.wikipedia.org/api/rest_v1/page/summary/{urllib.parse.quote(clean)}"
-            w_data = json.loads(
-                _fetch_text(w_url, timeout=4.5, headers={"User-Agent": "LexiVault/1.0"})
+            pb_url = (
+                f"https://pixabay.com/api/?key={urllib.parse.quote(pb_key)}"
+                f"&q={urllib.parse.quote(secondary_en)}&image_type=photo&safesearch=true&per_page={max(6, max_items)}"
             )
-            if is_relevant_wikipedia_summary(w_data, clean, pos):
-                thumb = str((w_data.get("thumbnail") or {}).get("source") or "")
-                add_cand(12, thumb, str(w_data.get("title") or search_q), "Wikipedia")
+            pb_data = json.loads(_fetch_text(pb_url, timeout=4.2, headers={"User-Agent": WIKI_UA}))
+            for idx, hit in enumerate(pb_data.get("hits") or []):
+                src = str(hit.get("webformatURL") or "").strip()
+                if src.startswith("https://"):
+                    res.append((24 - min(idx, 5), {"url": src, "title": str(hit.get("tags") or secondary_en)[:120], "source": "Pixabay"}))
         except Exception:
             pass
+        return res
 
-    # 2. Openverse (photographs & illustrations, ranked by title/tag relevance)
-    try:
-        ov_url = (
-            f"https://api.openverse.org/v1/images/?q={urllib.parse.quote(search_q)}"
-            "&category=photograph,illustration&mature=false&page_size=12"
-        )
-        ov_data = json.loads(
-            _fetch_text(ov_url, timeout=4.5, headers={"User-Agent": "LexiVault/1.0"})
-        )
-        for item in ov_data.get("results") or []:
-            scored = score_openverse_item(item, tokens)
-            if scored:
-                score, url = scored
-                add_cand(score, url, str(item.get("title") or search_q), "Openverse")
-    except Exception:
-        pass
-
-    # 3. Wikimedia Commons bitmap fallback
-    if len(candidates) < max_items:
+    def task_unsplash() -> list[tuple[int, dict[str, str]]]:
+        un_key = os.environ.get("UNSPLASH_ACCESS_KEY", "").strip()
+        if not un_key or not secondary_en:
+            return []
+        res: list[tuple[int, dict[str, str]]] = []
         try:
-            wm_query = f"{search_q} filetype:bitmap"
+            un_url = (
+                f"https://api.unsplash.com/search/photos?query={urllib.parse.quote(secondary_en)}"
+                f"&per_page={max(6, max_items)}&content_filter=high"
+            )
+            un_data = json.loads(
+                _fetch_text(un_url, timeout=4.2, headers={"Authorization": f"Client-ID {un_key}", "User-Agent": WIKI_UA})
+            )
+            for idx, item in enumerate(un_data.get("results") or []):
+                src = str((item.get("urls") or {}).get("small") or "").strip()
+                if src.startswith("https://"):
+                    res.append((25 - min(idx, 5), {"url": src, "title": str(item.get("alt_description") or secondary_en)[:120], "source": "Unsplash"}))
+        except Exception:
+            pass
+        return res
+
+    def task_bing_en() -> list[tuple[int, dict[str, str]]]:
+        return _fetch_bing_photo_candidates(primary_en, en_tokens, vi_tokens, mkt="en-US", base_label="Web Photo", max_take=8)
+
+    def task_bing_vi() -> list[tuple[int, dict[str, str]]]:
+        if not vi_query:
+            return []
+        return _fetch_bing_photo_candidates(vi_query, en_tokens, vi_tokens, mkt="vi-VN", base_label="Ảnh Việt", max_take=6)
+
+    def task_wiki_en() -> list[tuple[int, dict[str, str]]]:
+        title = plan["wiki_en_title"]
+        if not title:
+            return []
+        res: list[tuple[int, dict[str, str]]] = []
+        try:
+            w_url = f"https://en.wikipedia.org/api/rest_v1/page/summary/{urllib.parse.quote(title.replace(' ', '_'))}"
+            w_data = json.loads(_fetch_text(w_url, timeout=4.0, headers={"User-Agent": WIKI_UA}))
+            if is_relevant_wikipedia_summary(w_data, title, "" if plan["disambiguated"] else pos):
+                thumb = str((w_data.get("thumbnail") or {}).get("source") or "")
+                res.append((17 if plan["disambiguated"] else 15, {"url": thumb, "title": str(w_data.get("title") or title)[:120], "source": "Wikipedia"}))
+        except Exception:
+            pass
+        return res
+
+    def task_wiki_vi() -> list[tuple[int, dict[str, str]]]:
+        title = plan["wiki_vi_title"]
+        if not title:
+            return []
+        items, _ = _fetch_vi_wikipedia_candidates(title)
+        return items
+
+    def task_openverse() -> list[tuple[int, dict[str, str]]]:
+        q_ov = secondary_en or primary_en
+        if not q_ov:
+            return []
+        res: list[tuple[int, dict[str, str]]] = []
+        try:
+            ov_url = (
+                f"https://api.openverse.org/v1/images/?q={urllib.parse.quote(q_ov)}"
+                "&category=photograph,illustration&mature=false&page_size=12"
+            )
+            ov_data = json.loads(_fetch_text(ov_url, timeout=4.5, headers={"User-Agent": WIKI_UA}))
+            for item in ov_data.get("results") or []:
+                scored = score_openverse_item(item, en_tokens or [q_ov.lower()])
+                if scored:
+                    sc, u = scored
+                    res.append((sc + 7, {"url": u, "title": str(item.get("title") or q_ov)[:120], "source": "Openverse"}))
+        except Exception:
+            pass
+        return res
+
+    def task_flickr() -> list[tuple[int, dict[str, str]]]:
+        return _fetch_flickr_candidates(plan["flickr_tags"], en_tokens, max_take=4)
+
+    tasks = [task_pexels, task_pixabay, task_unsplash, task_bing_en, task_bing_vi, task_wiki_en, task_wiki_vi, task_openverse, task_flickr]
+    with concurrent.futures.ThreadPoolExecutor(max_workers=6) as pool:
+        futs = [pool.submit(fn) for fn in tasks]
+        for fut in concurrent.futures.as_completed(futs):
+            try:
+                scored_pool.extend(fut.result() or [])
+            except Exception:
+                pass
+
+    # Wikimedia Commons bitmap fallback if pool is still small
+    if len(scored_pool) < max_items:
+        try:
+            wm_q = f"{secondary_en or primary_en} filetype:bitmap"
             wm_url = (
                 "https://commons.wikimedia.org/w/api.php?action=query&generator=search"
-                f"&gsrnamespace=6&gsrsearch={urllib.parse.quote(wm_query)}"
+                f"&gsrnamespace=6&gsrsearch={urllib.parse.quote(wm_q)}"
                 "&gsrlimit=8&prop=imageinfo&iiprop=url|size|mime&iiurlwidth=640&format=json"
             )
-            wm_data = json.loads(
-                _fetch_text(wm_url, timeout=4.5, headers={"User-Agent": "LexiVault/1.0"})
-            )
+            wm_data = json.loads(_fetch_text(wm_url, timeout=4.5, headers={"User-Agent": WIKI_UA}))
             pages = (wm_data.get("query") or {}).get("pages") or {}
             for page in pages.values():
                 info_list = page.get("imageinfo") or []
@@ -689,20 +1242,33 @@ def search_image_candidates(
                 if IMAGE_NOISE_URL_RE.search(cand_url) or IMAGE_NOISE_URL_RE.search(raw_title):
                     continue
                 low_title = raw_title.lower()
-                score = 9 if any(tok in low_title for tok in tokens) else 6
-                add_cand(score, cand_url, raw_title, "Wikimedia")
+                sc = 11 if any(tok in low_title for tok in en_tokens) else 8
+                scored_pool.append((sc, {"url": cand_url, "title": raw_title[:120], "source": "Wikimedia"}))
         except Exception:
             pass
 
-    candidates.sort(key=lambda pair: pair[0], reverse=True)
-    return [item for _, item in candidates[:max_items]]
+    # Deduplicate (including Bing th?id=OIP.xxx keys) and sort highest visual relevance first
+    scored_pool.sort(key=lambda pair: pair[0], reverse=True)
+    deduped: list[dict[str, str]] = []
+    seen_keys: set[str] = set()
+    for _, item in scored_pool:
+        u = item["url"]
+        m_oip = re.search(r"id=([^&]+)", u)
+        key = f"bing:{m_oip.group(1)}" if ("mm.bing.net/th?" in u and m_oip) else u.split("?")[0].lower()
+        if key in seen_keys:
+            continue
+        seen_keys.add(key)
+        deduped.append(item)
+        if len(deduped) >= max_items:
+            break
+    return deduped
 
 
-def lookup_word_enrichment(word: str) -> dict[str, Any]:
+def lookup_word_enrichment(word: str, meaning: str = "", pos_hint: str = "") -> dict[str, Any]:
     clean = word.strip().lower()
     result: dict[str, Any] = {
         "ipa": "",
-        "pos": "",
+        "pos": str(pos_hint or "").strip(),
         "audioUk": "",
         "audioUs": "",
         "audioSource": "",
@@ -718,53 +1284,80 @@ def lookup_word_enrichment(word: str) -> dict[str, Any]:
     if not slug:
         return result
 
-    # 1. Oxford Learner's Dictionaries (primary high-reliability audio + IPA)
-    try:
-        ox_url = f"https://www.oxfordlearnersdictionaries.com/definition/english/{urllib.parse.quote(slug)}"
-        html = _fetch_text(ox_url, timeout=5.0)
-        uk_match = OXFORD_UK_RE.search(html)
-        us_match = OXFORD_US_RE.search(html)
-        ipa_match = OXFORD_IPA_RE.search(html)
-        pos_match = OXFORD_POS_RE.search(html)
-        if uk_match:
-            result["audioUk"] = uk_match.group(0)
-        if us_match:
-            result["audioUs"] = us_match.group(0)
-        if ipa_match:
-            result["ipa"] = ipa_match.group(1).strip()
-        if pos_match:
-            result["pos"] = pos_match.group(1).strip()
-        if result["audioUk"] or result["audioUs"]:
-            result["audioSource"] = "Oxford"
-    except Exception:
-        pass
+    # 1. Oxford Learner's Dictionaries + Free Dictionary API in parallel for faster enrichment!
+    def fetch_oxford() -> dict[str, str]:
+        ox: dict[str, str] = {}
+        try:
+            ox_url = f"https://www.oxfordlearnersdictionaries.com/definition/english/{urllib.parse.quote(slug)}"
+            html_txt = _fetch_text(ox_url, timeout=5.0)
+            uk_match = OXFORD_UK_RE.search(html_txt)
+            us_match = OXFORD_US_RE.search(html_txt)
+            ipa_match = OXFORD_IPA_RE.search(html_txt)
+            pos_match = OXFORD_POS_RE.search(html_txt)
+            if uk_match:
+                ox["audioUk"] = uk_match.group(0)
+            if us_match:
+                ox["audioUs"] = us_match.group(0)
+            if ipa_match:
+                ox["ipa"] = ipa_match.group(1).strip()
+            if pos_match:
+                ox["pos"] = pos_match.group(1).strip()
+        except Exception:
+            pass
+        return ox
 
-    # 2. Always query Free Dictionary API for definitions, synonyms, multiple examples + audio/IPA fallback
-    try:
-        d_url = f"https://api.dictionaryapi.dev/api/v2/entries/en/{urllib.parse.quote(clean)}"
-        data = json.loads(_fetch_text(d_url, timeout=4.5))
-        parsed = parse_dictionaryapi_entries(data, clean)
-        result["definitionEn"] = parsed["definitionEn"]
-        result["examples"] = parsed["examples"]
-        result["synonyms"] = parsed["synonyms"]
-        if not result["pos"] and parsed["pos"]:
+    def fetch_dictapi() -> dict[str, Any]:
+        try:
+            d_url = f"https://api.dictionaryapi.dev/api/v2/entries/en/{urllib.parse.quote(clean)}"
+            data = json.loads(_fetch_text(d_url, timeout=4.5))
+            return parse_dictionaryapi_entries(data, clean)
+        except Exception:
+            return {}
+
+    with concurrent.futures.ThreadPoolExecutor(max_workers=2) as pool:
+        f_ox = pool.submit(fetch_oxford)
+        f_dict = pool.submit(fetch_dictapi)
+        ox = f_ox.result()
+        parsed = f_dict.result()
+
+    if ox.get("audioUk"):
+        result["audioUk"] = ox["audioUk"]
+    if ox.get("audioUs"):
+        result["audioUs"] = ox["audioUs"]
+    if ox.get("ipa"):
+        result["ipa"] = ox["ipa"]
+    if not result["pos"] and ox.get("pos"):
+        result["pos"] = ox["pos"]
+    if result["audioUk"] or result["audioUs"]:
+        result["audioSource"] = "Oxford"
+
+    if parsed:
+        result["definitionEn"] = parsed.get("definitionEn", "")
+        result["examples"] = parsed.get("examples", [])
+        result["synonyms"] = parsed.get("synonyms", [])
+        if not result["pos"] and parsed.get("pos"):
             result["pos"] = parsed["pos"]
-        if not result["ipa"] and parsed["ipa"]:
+        if not result["ipa"] and parsed.get("ipa"):
             result["ipa"] = parsed["ipa"]
-        if not result["audioUk"] and parsed["audioUk"]:
+        if not result["audioUk"] and parsed.get("audioUk"):
             result["audioUk"] = parsed["audioUk"]
-        if not result["audioUs"] and parsed["audioUs"]:
+        if not result["audioUs"] and parsed.get("audioUs"):
             result["audioUs"] = parsed["audioUs"]
         if not result["audioSource"] and (result["audioUk"] or result["audioUs"]):
             result["audioSource"] = "DictionaryAPI"
-    except Exception:
-        pass
 
-    # 3. Smart ranked image lookup (Pexels optional -> filtered Wikipedia -> Openverse -> Wikimedia)
-    candidates = search_image_candidates(clean, pos=result["pos"], limit=1)
+    # 3. Rich bilingual (EN + VI) ranked image lookup!
+    candidates = search_image_candidates(
+        clean,
+        pos=result["pos"],
+        limit=1,
+        meaning=meaning,
+        definition_en=result["definitionEn"],
+        synonyms=result["synonyms"],
+    )
     if candidates:
         result["imageUrl"] = candidates[0]["url"]
-    result["imageVersion"] = 2
+    result["imageVersion"] = IMAGE_ENRICH_VERSION
 
     return result
 
@@ -1460,17 +2053,26 @@ def make_handler(db: VaultDatabase, static_dir: Path, port: int):
             if parsed.path == "/api/search-images":
                 params = urllib.parse.parse_qs(parsed.query)
                 word = (params.get("word") or [""])[0].strip()
+                meaning = (params.get("meaning") or [""])[0].strip()
                 pos = (params.get("pos") or [""])[0].strip()
+                definition_en = (params.get("definitionEn") or [""])[0].strip()
                 q = (params.get("q") or [""])[0].strip()
-                raw_limit = (params.get("limit") or ["6"])[0]
+                raw_limit = (params.get("limit") or ["8"])[0]
                 try:
                     limit = max(1, min(12, int(raw_limit)))
                 except ValueError:
-                    limit = 6
-                if not word and not q:
+                    limit = 8
+                if not word and not q and not meaning:
                     self._send_json({"ok": False, "error": "Thiếu từ khóa tìm ảnh."}, 400)
                     return
-                images = search_image_candidates(word, pos=pos, query_override=q, limit=limit)
+                images = search_image_candidates(
+                    word,
+                    pos=pos,
+                    query_override=q,
+                    limit=limit,
+                    meaning=meaning,
+                    definition_en=definition_en,
+                )
                 self._send_json({"ok": True, "images": images}, 200)
                 return
             # Avoid serving missing /favicon.ico with noisy 404 HTML
@@ -1533,11 +2135,31 @@ def make_handler(db: VaultDatabase, static_dir: Path, port: int):
                     self._send_json({"ok": True, "rows": rows}, 200)
                 elif parsed.path == "/api/enrich":
                     body = self._read_json()
+                    raw_items = body.get("items")
                     raw_words = body.get("words") or []
-                    if not isinstance(raw_words, list):
+                    norm_items: list[dict[str, str]] = []
+                    if isinstance(raw_items, list) and raw_items:
+                        for entry in raw_items:
+                            if isinstance(entry, dict):
+                                w = str(entry.get("word") or "").strip()
+                                if w:
+                                    norm_items.append(
+                                        {
+                                            "word": w,
+                                            "meaning": str(entry.get("meaning") or "").strip(),
+                                            "pos": str(entry.get("pos") or "").strip(),
+                                        }
+                                    )
+                            elif str(entry or "").strip():
+                                norm_items.append({"word": str(entry).strip(), "meaning": "", "pos": ""})
+                    elif isinstance(raw_words, list):
+                        for w in raw_words:
+                            sw = str(w or "").strip()
+                            if sw:
+                                norm_items.append({"word": sw, "meaning": "", "pos": ""})
+                    else:
                         raise ValueError("Danh sách từ không hợp lệ.")
-                    words = [str(w).strip() for w in raw_words if str(w).strip()][:15]
-                    results = self._enrich_batch(words)
+                    results = self._enrich_batch(norm_items[:15])
                     self._send_json({"ok": True, "results": results}, 200)
                 else:
                     self._send_json({"ok": False, "error": "Không tìm thấy API."}, 404)
@@ -1552,22 +2174,37 @@ def make_handler(db: VaultDatabase, static_dir: Path, port: int):
             except Exception as ex:
                 self._send_json({"ok": False, "error": f"Lỗi máy chủ: {ex}"}, 500)
 
-        def _enrich_batch(self, words: list[str]) -> dict[str, dict[str, Any]]:
+        def _enrich_batch(self, items: list[dict[str, str]]) -> dict[str, dict[str, Any]]:
             results: dict[str, dict[str, Any]] = {}
-            missing: list[str] = []
-            for word in words:
-                cached = db.get_cached_word(word)
-                if cached is not None and "definitionEn" in cached and cached.get("imageVersion") == 2:
+            missing: list[tuple[str, dict[str, str]]] = []
+            for item in items:
+                word = item["word"]
+                meaning = item.get("meaning") or ""
+                vi_key, _ = clean_vietnamese_meaning(meaning)
+                cache_key = f"{word.lower()}||{vi_key.lower()}" if vi_key else word.lower()
+                cached = db.get_cached_word(cache_key)
+                if (
+                    cached is not None
+                    and "definitionEn" in cached
+                    and cached.get("imageVersion") == IMAGE_ENRICH_VERSION
+                ):
                     results[word] = cached
                 else:
-                    missing.append(word)
+                    missing.append((cache_key, item))
             if missing:
                 with concurrent.futures.ThreadPoolExecutor(max_workers=6) as pool:
                     future_map = {
-                        pool.submit(lookup_word_enrichment, w): w for w in missing
+                        pool.submit(
+                            lookup_word_enrichment,
+                            it["word"],
+                            it.get("meaning", ""),
+                            it.get("pos", ""),
+                        ): (ck, it)
+                        for ck, it in missing
                     }
                     for fut in concurrent.futures.as_completed(future_map):
-                        word = future_map[fut]
+                        ck, it = future_map[fut]
+                        word = it["word"]
                         try:
                             data = fut.result()
                         except Exception:
@@ -1581,11 +2218,12 @@ def make_handler(db: VaultDatabase, static_dir: Path, port: int):
                                 "definitionEn": "",
                                 "examples": [],
                                 "synonyms": [],
+                                "imageVersion": IMAGE_ENRICH_VERSION,
                             }
                         results[word] = data
                         # Cache only if we retrieved something meaningful (so transient offline doesn't poison cache)
-                        if any(data.values()):
-                            db.set_cached_word(word, data)
+                        if any(v for k, v in data.items() if k != "imageVersion"):
+                            db.set_cached_word(ck, data)
             return results
 
         def _handle_audio_proxy(self, query_string: str) -> None:

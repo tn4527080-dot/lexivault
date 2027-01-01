@@ -378,6 +378,7 @@ class LexiVaultBackendTests(unittest.TestCase):
             "static/cursor/tid-hand.svg",
             "static/cursor/tid-text.svg",
             "static/js/scene3d.js",
+            "static/js/bgm.js",
             "static/js/game_sfx.js",
             "static/js/motion.js",
         ):
@@ -646,6 +647,80 @@ class LexiVaultBackendTests(unittest.TestCase):
         self.assertTrue(res_b["ok"])
         self.assertEqual(res_b["username"], "user_b")
         self.assertEqual(reg_a["username"], "user_a")
+
+    def test_bilingual_image_plan_disambiguates_homonyms_and_adjectives(self) -> None:
+        vi_p, vi_all = server.clean_vietnamese_meaning("(n) bờ sông, bờ hồ (nghĩa đen)")
+        self.assertEqual(vi_p, "bờ sông")
+        self.assertIn("bờ hồ", vi_all)
+
+        # Homonym disambiguation: "bank" + "bờ sông" (vi_en="riverside") must NOT query "bank riverside"
+        plan_river = server.build_bilingual_image_plan(
+            word="bank", meaning="bờ sông", pos="noun", vi_en_override="riverside"
+        )
+        self.assertTrue(plan_river["disambiguated"])
+        self.assertIn("riverside", plan_river["primary_en"])
+        self.assertNotIn("bank", plan_river["primary_en"])
+        self.assertIn("bờ sông", plan_river["vi_query"])
+
+        # Same word with financial meaning keeps "bank"
+        plan_fin = server.build_bilingual_image_plan(
+            word="bank", meaning="ngân hàng", pos="noun", vi_en_override="bank"
+        )
+        self.assertFalse(plan_fin["disambiguated"])
+        self.assertIn("bank", plan_fin["primary_en"])
+        self.assertIn("ngân hàng", plan_fin["vi_query"])
+
+        # Adjective visual enrichment combines EN word + VI translation + synonyms/definition cues
+        plan_adj = server.build_bilingual_image_plan(
+            word="tranquil",
+            meaning="yên bình, thanh bình",
+            pos="adjective",
+            definition_en="(adjective) Calm peaceful lake waters.",
+            synonyms=["calm", "serene"],
+            vi_en_override="peaceful",
+        )
+        self.assertIn("tranquil", plan_adj["primary_en"])
+        self.assertIn("peaceful", plan_adj["primary_en"])
+        self.assertIn("scene", plan_adj["primary_en"])
+        self.assertIn("yên bình", plan_adj["vi_query"])
+
+    def test_merge_preserves_bgm_and_ui_sfx_settings(self) -> None:
+        merged = server.merge_snapshots(
+            {
+                "settings": {
+                    "bgmEnabled": False,
+                    "bgmTrack": "fall_rain",
+                    "bgmVolume": 0.3,
+                    "bgmRainOverlay": True,
+                    "enableUiSfx": True,
+                    "updatedAt": 10,
+                }
+            },
+            {
+                "settings": {
+                    "bgmEnabled": True,
+                    "bgmTrack": "vn_thang_tu",
+                    "bgmVolume": 0.55,
+                    "bgmRainOverlay": False,
+                    "bgmYoutubeUrl": "https://youtu.be/dQw4w9WgXcQ",
+                    "enableUiSfx": False,
+                    "updatedAt": 30,
+                }
+            },
+        )
+        self.assertTrue(merged["settings"]["bgmEnabled"])
+        self.assertEqual(merged["settings"]["bgmTrack"], "vn_thang_tu")
+        self.assertAlmostEqual(merged["settings"]["bgmVolume"], 0.55)
+        self.assertFalse(merged["settings"]["bgmRainOverlay"])
+        self.assertEqual(merged["settings"]["bgmYoutubeUrl"], "https://youtu.be/dQw4w9WgXcQ")
+        self.assertFalse(merged["settings"]["enableUiSfx"])
+
+        # Invalid track falls back cleanly to fall_rain and clamps volume
+        clamped = server.merge_snapshots(
+            {}, {"settings": {"bgmTrack": "unknown_song", "bgmVolume": 9.9, "updatedAt": 5}}
+        )
+        self.assertEqual(clamped["settings"]["bgmTrack"], "fall_rain")
+        self.assertAlmostEqual(clamped["settings"]["bgmVolume"], 1.0)
 
 
 if __name__ == "__main__":
